@@ -1,0 +1,7 @@
+{
+  "full_plate_accuracy": 100.0,
+  "mean_character_accuracy": 100.0,
+  "mean_levenshtein": 0.0,
+  "mean_latency_ms": 621.5524332863944,
+  "fps": 1.6088747247156658
+}

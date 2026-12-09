@@ -1,0 +1,13 @@
+﻿__pycache__/
+*.py[cod]
+venv/
+.venv/
+*.pt
+*.pth
+*.onnx
+*.zip
+*.tar.gz
+Vietnamese License Plate*
+data/
+datasets/
+runs/

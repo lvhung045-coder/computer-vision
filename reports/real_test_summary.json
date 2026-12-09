@@ -1,0 +1,17 @@
+{
+  "split": "test",
+  "n_images": 20,
+  "n_excluded_leaked": 0,
+  "detection_rate": 1.0,
+  "full_plate_accuracy": 0.0,
+  "full_plate_ci95": [
+    0.0,
+    16.113012549493323
+  ],
+  "mean_character_accuracy": 34.06547619047619,
+  "mean_levenshtein": 3.85,
+  "mean_latency_ms": 402.66499999999996,
+  "latency_p95_ms": 636.9300000000001,
+  "fps": 2.483453987806241,
+  "topology_fixes_total": 0
+}
