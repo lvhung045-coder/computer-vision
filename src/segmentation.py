@@ -232,22 +232,35 @@ def clear_border_artifacts(bin_img: np.ndarray, labeled: Optional[np.ndarray] = 
             # Giải cứu ký tự vô tình chạm dính vào khung viền biển (vd: số 1, số 4 chạm mép trên/dưới)
             if (spans_h or spans_v or corner) and (bh > 0.32 * h and bw > 0.25 * w):
                 interior = comp_mask.copy()
-                # 1. Tìm và cắt các dải viền ngang nằm trong 16% mép trên/dưới (kể cả khi YOLO pad thêm 5%)
+                # 1. Tìm và cắt các dải viền ngang bám sát mép trên/dưới (tối đa 16% chiều cao)
+                # Quét từ mép ngoài vào trong và DỪNG ngay khi đã đi qua thanh viền sang khe hở nền trắng
+                # (tránh nhảy qua khe hở cắt cụt nét ngang đỉnh của chữ 7, 5, T, F)
                 top_scan = min(max(rim_y + 2, int(round(0.16 * h))), h)
                 bot_scan = max(0, h - max(rim_y + 2, int(round(0.16 * h))))
-                last_top_bar = rim_y - 1
+                last_top_bar = -1
+                seen_top_bar = False
+                top_gap = 0
                 for ry in range(top_scan):
                     if np.mean(interior[ry, :]) >= 0.35:
                         interior[ry, :] = False
                         last_top_bar = ry
+                        seen_top_bar = True
+                        top_gap = 0
+                    elif seen_top_bar:
+                        top_gap += 1
+                        if top_gap >= 2:
+                            break
+                if last_top_bar >= 0:
+                    interior[:last_top_bar + 1, :] = False
+                else:
+                    interior[:min(2, rim_y), :] = False
+
                 first_bot_bar = h - rim_y
                 for ry in range(bot_scan, h):
                     if np.mean(interior[ry, :]) >= 0.35:
                         interior[ry, :] = False
                         if ry < first_bot_bar:
                             first_bot_bar = ry
-                # Cắt sạch phần phía ngoài dải viền ngang để tách đứt hoàn toàn cầu nối với đỉnh/chân chữ
-                interior[:last_top_bar + 1, :] = False
                 interior[first_bot_bar:, :] = False
 
                 for rx in range(min(rim_x + 2, w)):
@@ -265,13 +278,25 @@ def clear_border_artifacts(bin_img: np.ndarray, labeled: Optional[np.ndarray] = 
                         sx, sy, sbw, sbh = sc['bbox']
                         s_fill = sc['area'] / float(max(sbw * sbh, 1))
                         s_ar = sbw / float(max(sbh, 1))
-                        # Không giải cứu mảnh viền/cản xe nằm sát 2 mép trái/phải của biển (chỉ giải cứu vùng lõi giữa)
+                        # Không giải cứu thanh nẹp khung nằm sát 2 mép trái/phải của biển (chỉ giải cứu vùng lõi giữa)
                         near_side_edge = (sx < int(0.14 * w)) or (sx + sbw > int(0.86 * w))
                         if near_side_edge:
                             continue
                         # Chỉ giữ lại các khối có hình dáng ký tự thật (không phải mảnh viền ngang/dọc)
                         if (0.18 * h <= sbh <= 0.75 * h) and (sbw <= 0.35 * w) and (0.06 <= s_ar <= 1.35) and (s_fill >= 0.22):
                             out[sub_lbl == sc['label']] = 255
+
+    # Cơ chế bảo vệ an toàn: nếu tách viền vô tình xóa sạch chữ (còn < 4% tiền cảnh trong khi đầu vào >= 12%),
+    # chỉ bóc lớp viền mỏng 3% quanh 4 mép thay vì trả về ảnh đen trống!
+    if float(np.mean(bin_img > 0)) >= 0.12 and float(np.mean(out > 0)) < 0.04:
+        safe = bin_img.copy()
+        py = max(1, int(round(0.03 * h)))
+        px = max(1, int(round(0.03 * w)))
+        safe[:py, :] = 0
+        safe[h - py:, :] = 0
+        safe[:, :px] = 0
+        safe[:, w - px:] = 0
+        return safe
     return out
 
 
@@ -287,8 +312,29 @@ def prepare_binary_plate(plate_img: np.ndarray, hint_layout: Optional[str] = Non
     để chọn ra ảnh nhị phân chất lượng cao nhất phục vụ tách ký tự.
     """
     from src.binarization import sauvola_threshold
+    from src.morphology import erosion
     
-    gray = rgb_to_gray(plate_img) if plate_img.ndim == 3 else plate_img.copy()
+    # Khử dải cờ đỏ "VIE" dán trang trí ở mép trái biển số (chỉ khi dải đỏ tập trung ở 25% mép trái,
+    # KHÔNG ảnh hưởng biển quân sự nền đỏ toàn biển vì biển đỏ có mật độ đỏ > 5% ở phần bên phải)
+    work_img = plate_img
+    if plate_img.ndim == 3 and plate_img.shape[2] >= 3:
+        r_ch = plate_img[:, :, 0].astype(np.int16)
+        g_ch = plate_img[:, :, 1].astype(np.int16)
+        b_ch = plate_img[:, :, 2].astype(np.int16)
+        red_mask = (r_ch > 130) & ((r_ch - g_ch) > 55) & ((r_ch - b_ch) > 55)
+        w_p = plate_img.shape[1]
+        left_lim = max(1, int(0.25 * w_p))
+        red_left_ratio = float(np.mean(red_mask[:, :left_lim]))
+        red_right_ratio = float(np.mean(red_mask[:, left_lim:]))
+        if red_left_ratio >= 0.12 and red_right_ratio < 0.05:
+            work_img = plate_img.copy()
+            # Xóa toàn bộ dải cờ đỏ + ngôi sao vàng/chữ VIE bên trong dải đỏ phía trái thành nền sáng
+            red_cols = np.where(np.mean(red_mask[:, :left_lim], axis=0) >= 0.25)[0]
+            if len(red_cols) > 0:
+                cut_col = min(w_p - 1, int(red_cols[-1]) + 2)
+                work_img[:, :cut_col] = 255
+    
+    gray = rgb_to_gray(work_img) if work_img.ndim == 3 else work_img.copy()
     ph, pw = gray.shape[:2]
     
     # Hàm đảm bảo chữ trắng nền đen
@@ -299,16 +345,16 @@ def prepare_binary_plate(plate_img: np.ndarray, hint_layout: Optional[str] = Non
     
     # 1. Otsu trên ảnh CLAHE cục bộ
     gray_cl = clahe(gray, clip_limit=2.0)
-    _, b_clahe = otsu_threshold(gray_cl, invert=True)
-    b_clahe = _ensure_text_white(b_clahe)
-    b_clahe = clear_border_artifacts(b_clahe)
+    _, b_clahe_raw = otsu_threshold(gray_cl, invert=True)
+    b_clahe_raw = _ensure_text_white(b_clahe_raw)
+    b_clahe = clear_border_artifacts(b_clahe_raw)
     
     # 2. Phân ngưỡng Sauvola
     b_sauvola = sauvola_threshold(gray, win=17, k=0.15, invert=True)
     b_sauvola = _ensure_text_white(b_sauvola)
     b_sauvola = clear_border_artifacts(b_sauvola)
     
-    # 3. Phân ngưỡng thích nghi cục bộ (Adaptive Gaussian)
+    # 3. Phân ngưỡng thích nghi cục bộ (Adaptive Gaussian chuẩn c=10)
     b_adapt = adaptive_threshold(gray, block_size=15, c=10.0, method='gaussian', invert=True)
     b_adapt = _ensure_text_white(b_adapt)
     b_adapt = clear_border_artifacts(b_adapt)
@@ -317,19 +363,13 @@ def prepare_binary_plate(plate_img: np.ndarray, hint_layout: Optional[str] = Non
     _, b_raw = otsu_threshold(gray, invert=True)
     b_raw = _ensure_text_white(b_raw)
     b_raw = clear_border_artifacts(b_raw)
-    
-    options = [('clahe', b_clahe), ('sauvola', b_sauvola), ('adapt', b_adapt), ('raw', b_raw)]
-    best_bin = b_clahe
-    best_score = -1e9
-    
-    for name, b_opt in options:
+
+    def _score_binary_option(b_opt: np.ndarray) -> Tuple[float, int]:
         lay = detect_plate_layout((ph, pw), b_opt, hint=hint_layout)
         _, stats = connected_components_labeling(b_opt, connectivity=8)
-        cands = filter_character_candidates(stats, ph, pw, lay)
+        cands = filter_character_candidates(stats, ph, pw, lay, bin_img=b_opt)
         nc = len(cands)
-        fg_ratio = np.mean(b_opt > 0)
-        
-        # Điểm số dựa trên số ký tự đạt chuẩn biển Việt Nam (8 hoặc 9 ký tự là điểm tối đa)
+        fg_ratio = float(np.mean(b_opt > 0))
         if nc in [8, 9]:
             base_score = 100.0
         elif nc == 7:
@@ -340,21 +380,42 @@ def prepare_binary_plate(plate_img: np.ndarray, hint_layout: Optional[str] = Non
             base_score = nc * 12.0
         else:
             base_score = max(0.0, 30.0 - abs(nc - 8) * 8.0)
-            
-        # Thưởng nếu độ cao các ký tự đồng đều
         penalty = abs(fg_ratio - 0.20) * 30.0
         if len(cands) >= 4:
             heights = [c['bbox'][3] for c in cands]
-            std_h = float(np.std(heights))
-            mean_h = float(np.mean(heights)) + 1e-5
-            cv_h = std_h / mean_h # hệ số biến thiên chiều cao
+            cv_h = float(np.std(heights)) / (float(np.mean(heights)) + 1e-5)
             penalty += cv_h * 20.0
-            
-        score = base_score - penalty
-        if score > best_score:
-            best_score = score
+        return base_score - penalty, nc
+
+    # Tầng 1 (Nhanh & Chuẩn): 4 chiến lược chính
+    stage1_options = [('clahe', b_clahe), ('sauvola', b_sauvola), ('adapt', b_adapt), ('raw', b_raw)]
+    best_bin = b_clahe
+    best_score = -1e9
+    best_nc = 0
+    for _, b_opt in stage1_options:
+        sc, nc = _score_binary_option(b_opt)
+        if sc > best_score:
+            best_score = sc
             best_bin = b_opt
-                
+            best_nc = nc
+
+    # Tầng 2 (Giải cứu có điều kiện — CHỈ chạy khi Tầng 1 tách thiếu < 7 ký tự do dính chữ hoặc tương phản thấp):
+    # Không chạy trên ảnh rõ nét để vừa giữ tốc độ cao vừa không sinh ký tự nhiễu thừa!
+    if best_nc < 7:
+        b_adapt_low = adaptive_threshold(gray, block_size=15, c=5.0, method='gaussian', invert=True)
+        b_adapt_low = _ensure_text_white(b_adapt_low)
+        b_adapt_low = clear_border_artifacts(b_adapt_low)
+
+        b_erode = erosion(b_clahe_raw)
+        b_erode = clear_border_artifacts(b_erode)
+
+        for b_opt in (b_adapt_low, b_erode):
+            sc, nc = _score_binary_option(b_opt)
+            if sc > best_score:
+                best_score = sc
+                best_bin = b_opt
+                best_nc = nc
+
     return best_bin
 
 
@@ -362,7 +423,8 @@ def filter_character_candidates(
     stats: List[Dict[str, Any]],
     plate_h: int,
     plate_w: int,
-    layout: str
+    layout: str,
+    bin_img: Optional[np.ndarray] = None
 ) -> List[Dict[str, Any]]:
     """
     Lọc các vùng liên thông để chọn ra đúng các ký tự, loại bỏ:
@@ -403,8 +465,12 @@ def filter_character_candidates(
         if touches_edge and h < 0.22 * plate_h:
             continue
         # Bỏ vệt viền/nẹp/ốc chạm sát mép trái hoặc phải có mật độ lấp đầy thấp (fill factor < 0.25)
+        # HOẶC là thanh viền dọc cực mảnh (w/h < 0.16 và w <= 5% chiều rộng biển) dính sát mép trái/phải
         fill = comp['area'] / float(max(w * h, 1))
-        if (x <= 1 or x + w >= plate_w - 1) and fill < 0.25:
+        touches_side = (x <= 1 or x + w >= plate_w - 1)
+        if touches_side and fill < 0.25:
+            continue
+        if touches_side and (w / float(max(h, 1)) < 0.16) and (w <= max(4, int(0.05 * plate_w))):
             continue
         c_dict = dict(comp)
         c_dict['labels'] = [comp['label']]
@@ -511,18 +577,29 @@ def filter_character_candidates(
         # Tiêu chí diện tích
         if not (min_area <= area <= max_area):
             continue
+
+        # Loại bỏ khối đặc hình vuông/tròn (đinh ốc, đinh tán chống trộm, vết bùn đặc):
+        # Mọi ký tự rộng (w/h >= 0.42) đều có khoảng trống bên trong nên mật độ lấp đầy < 0.78;
+        # chỉ nét dọc mảnh ('1'/'I' với w/h < 0.35) mới có thể đặc >= 0.78.
+        fill_c = area / float(max(w * h, 1))
+        if w_h_ratio >= 0.42 and fill_c >= 0.78:
+            continue
             
         candidates.append(comp)
 
-    # Loại bỏ nhiễu hạt quá nhỏ so với diện tích trung vị của các ký tự
+    # Loại bỏ nhiễu hạt quá nhỏ hoặc dấu gạch ngang/ốc vít quá lùn so với kích thước trung vị của các ký tự thật
     if len(candidates) >= 6:
         med_area = float(np.median([c['area'] for c in candidates]))
-        candidates = [c for c in candidates if c['area'] >= 0.22 * med_area or c['bbox'][3] >= 0.35 * plate_h]
+        med_h = float(np.median([c['bbox'][3] for c in candidates]))
+        candidates = [
+            c for c in candidates
+            if (c['area'] >= 0.22 * med_area or c['bbox'][3] >= 0.35 * plate_h)
+            and c['bbox'][3] >= 0.55 * med_h
+        ]
         
-    # Tự động tách các ký tự bị dính liền do độ phân giải thấp (Touching Characters Disambiguation)
-    # CHỈ kích hoạt khi có ký tự rộng bất thường (ar >= 1.25 và bw >= 1.85 * med_w)
-    # VÀ tổng số ứng viên hiện tại đang bị thiếu (< 8 ký tự):
-    if 3 <= len(candidates) < 8:
+    # Tự động tách các ký tự bị dính liền do độ phân giải thấp (Vertical Projection Valley Splitting)
+    # CHỈ kích hoạt khi tổng số ứng viên đang bị thiếu (< 8 ký tự) VÀ có khối rộng gần gấp 2–3 lần trung vị:
+    if 2 <= len(candidates) < 8:
         widths = [c['bbox'][2] for c in candidates]
         med_w = float(np.median(widths))
         if med_w >= max(6.0, 0.04 * plate_w):
@@ -530,22 +607,42 @@ def filter_character_candidates(
             for c in candidates:
                 bx, by, bw, bh = c['bbox']
                 ar_char = bw / float(max(bh, 1))
-                if bw >= 1.85 * med_w and ar_char >= 1.25:
-                    w1 = bw // 2
-                    w2 = bw - w1
-                    comp1 = {
-                        'label': c['label'],
-                        'bbox': (bx, by, w1, bh),
-                        'area': c['area'] // 2,
-                        'centroid': (bx + w1 / 2.0, by + bh / 2.0)
-                    }
-                    comp2 = {
-                        'label': c['label'],
-                        'bbox': (bx + w1, by, w2, bh),
-                        'area': c['area'] - comp1['area'],
-                        'centroid': (bx + w1 + w2 / 2.0, by + bh / 2.0)
-                    }
-                    split_candidates.extend([comp1, comp2])
+                # Xác định số mảnh cần tách (2 ký tự dính hoặc 3 ký tự dính)
+                n_parts = 1
+                if bw >= 2.75 * med_w and ar_char >= 1.25 and len(candidates) <= 6:
+                    n_parts = 3
+                elif bw >= 1.85 * med_w and ar_char >= 0.80:
+                    n_parts = 2
+
+                if n_parts > 1:
+                    # Tìm điểm thung lũng chiếu dọc (cột ít nét trắng nhất) quanh vị trí chia tự nhiên
+                    cuts = [0]
+                    if bin_img is not None:
+                        roi = (bin_img[by:by + bh, bx:bx + bw] > 0).astype(np.int32)
+                        col_proj = np.sum(roi, axis=0)
+                    else:
+                        col_proj = None
+                    for k in range(1, n_parts):
+                        center = int(round(k * bw / float(n_parts)))
+                        win = max(2, int(round(0.18 * bw)))
+                        lo = max(cuts[-1] + 2, center - win)
+                        hi = min(bw - 2, center + win)
+                        if col_proj is not None and lo < hi:
+                            best_x = lo + int(np.argmin(col_proj[lo:hi + 1]))
+                        else:
+                            best_x = center
+                        cuts.append(best_x)
+                    cuts.append(bw)
+
+                    for idx_p in range(n_parts):
+                        px1, px2 = cuts[idx_p], cuts[idx_p + 1]
+                        pw_p = max(1, px2 - px1)
+                        split_candidates.append({
+                            'label': c['label'],
+                            'bbox': (bx + px1, by, pw_p, bh),
+                            'area': max(1, int(round(c['area'] * (pw_p / float(max(bw, 1)))))),
+                            'centroid': (bx + px1 + pw_p / 2.0, by + bh / 2.0)
+                        })
                 else:
                     split_candidates.append(c)
             candidates = split_candidates
@@ -577,6 +674,8 @@ def sort_characters(
             max_left = max(4, int(0.035 * plate_w)) if plate_w is not None else 10
             if c0['bbox'][3] < 0.82 * med_h_rest and c0['bbox'][0] <= max_left:
                 sorted_cands = rest
+        for c in sorted_cands:
+            c['line'] = 1
         return sorted_cands
         
     # Biển 2 dòng
@@ -626,6 +725,11 @@ def sort_characters(
             med_a2 = float(np.median([c['area'] for c in line2_sorted[:-1]]))
             if (cend['bbox'][0] + cend['bbox'][2] >= plate_w - max(4, int(0.04 * plate_w))) and cend['area'] < 0.45 * med_a2:
                 line2_sorted = line2_sorted[:-1]
+    
+    for c in line1_sorted:
+        c['line'] = 1
+    for c in line2_sorted:
+        c['line'] = 2
     
     return line1_sorted + line2_sorted
 
@@ -724,7 +828,7 @@ def segment_plate_characters(
     
     layout = detect_plate_layout((ph, pw), bin_img, hint=hint_layout)
     labeled, stats = connected_components_labeling(bin_img, connectivity=8)
-    candidates = filter_character_candidates(stats, ph, pw, layout)
+    candidates = filter_character_candidates(stats, ph, pw, layout, bin_img=bin_img)
     
     sorted_candidates = sort_characters(candidates, ph, layout, plate_w=pw)
     
@@ -745,8 +849,11 @@ def segment_plate_characters(
         char_images.append(char_img)
         char_boxes.append(bbox)
         
+    line1_count = sum(1 for c in sorted_candidates if c.get('line') == 1) if layout == '2_line' else None
+
     return {
         'layout': layout,
+        'line1_count': line1_count,
         'binary_plate': bin_img,
         'candidates': sorted_candidates,
         'char_images': char_images,

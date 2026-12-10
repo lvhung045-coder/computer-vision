@@ -37,20 +37,234 @@ class VietnameseLicensePlatePipeline:
     ):
         if yolo_weights and not os.path.exists(yolo_weights):
             yolo_weights = None
+        self.classifier_type = classifier_type
         self.detector = PlateDetector(yolo_weights_path=yolo_weights)
-        self.recognizer = CharacterRecognizer(model_type=classifier_type, weights_path=classifier_weights)
-        
-    def process_plate_crop(self, plate_img: np.ndarray, hint_layout: Optional[str] = None) -> Dict[str, Any]:
+        self.fast_ocr = None
+        self.recognizer = None
+
+        if classifier_type in ("fast_ocr", "hybrid"):
+            try:
+                from fast_plate_ocr import LicensePlateRecognizer
+                self.fast_ocr = LicensePlateRecognizer("cct-s-v1-global-model")
+            except Exception as e:
+                import warnings
+                warnings.warn(f"Không nạp được fast-plate-ocr ({e}), chuyển về PyTorch CNN.")
+                self.classifier_type = "pytorch"
+
+        if self.classifier_type in ("pytorch", "numpy", "hybrid"):
+            rec_type = "numpy" if self.classifier_type == "numpy" else "pytorch"
+            rec_weights = classifier_weights
+            if self.classifier_type == "hybrid" and not rec_weights:
+                rec_weights = "models/plate_char_cnn.pth"
+            self.recognizer = CharacterRecognizer(model_type=rec_type, weights_path=rec_weights)
+
+    @staticmethod
+    def assess_plate_quality(plate_img: np.ndarray) -> Dict[str, Any]:
+        """
+        Cổng kiểm định chất lượng vùng biển số đầu vào (Input Quality Gate — 100% NumPy thuần).
+        Ngăn chặn việc chạy OCR "đoán bừa" trên các vùng biển quá nhỏ, bị cắt cụt mép ảnh,
+        quá mờ nhòe hoặc thiếu tương phản nghiêm trọng.
+        """
+        from src.preprocessing import area_resize, bilinear_resize
+
+        h, w = plate_img.shape[:2]
+        ar = w / float(max(h, 1))
+        gray = rgb_to_gray(plate_img) if plate_img.ndim == 3 else plate_img
+        contrast = float(np.std(gray.astype(np.float32)))
+
+        # Tính độ sắc nét bất biến tỷ lệ (Scale-Invariant Laplacian Variance ở chiều cao chuẩn 48 px)
+        ref_h = 48
+        ref_w = max(16, min(260, int(round(w * (ref_h / float(max(h, 1)))))))
+        if h > ref_h:
+            g_ref = area_resize(gray, ref_h, ref_w).astype(np.float32)
+        elif h < ref_h:
+            g_ref = bilinear_resize(gray, ref_h, ref_w).astype(np.float32)
+        else:
+            g_ref = gray.astype(np.float32)
+        lap = (
+            4.0 * g_ref[1:-1, 1:-1]
+            - g_ref[:-2, 1:-1]
+            - g_ref[2:, 1:-1]
+            - g_ref[1:-1, :-2]
+            - g_ref[1:-1, 2:]
+        )
+        sharpness = float(np.var(lap)) if lap.size > 0 else 0.0
+
+        reasons = []
+        if ar < 0.78:
+            reasons.append(f"Biển bị cắt cụt mép ảnh hoặc góc nhìn quá lệch ({w}×{h} px)")
+        elif ar < 2.2:
+            if h < 24 or w < 30:
+                reasons.append(f"Biển 2 dòng quá nhỏ để đọc ({w}×{h} px, cần tối thiểu 30×24 px)")
+        else:
+            if h < 16 or w < 55:
+                reasons.append(f"Biển 1 dòng quá nhỏ để đọc ({w}×{h} px, cần tối thiểu 55×16 px)")
+
+        if contrast < 12.0:
+            reasons.append(f"Thiếu tương phản nghiêm trọng (std={contrast:.1f})")
+        if sharpness < 85.0:
+            reasons.append(f"Ảnh quá mờ nhòe (độ nét Laplacian={sharpness:.1f} < 85)")
+
+        return {
+            'passed': len(reasons) == 0,
+            'reason': "; ".join(reasons) if reasons else "Đạt chuẩn",
+            'size': (w, h),
+            'aspect_ratio': ar,
+            'contrast': contrast,
+            'sharpness': sharpness,
+        }
+
+    def _run_fast_ocr_crop(
+        self,
+        plate_img: np.ndarray,
+        hint_layout: Optional[str],
+        quality_info: Dict[str, Any],
+        t0: float
+    ) -> Dict[str, Any]:
+        """
+        Đọc trực tiếp nguyên biển bằng Segmentation-Free OCR (CCT-S-v1 ONNX),
+        sau đó phân loại bố cục 1/2 dòng thuần NumPy và chạy bộ luật Thông tư 24/2023/TT-BCA.
+        """
+        from src.binarization import otsu_threshold
+        from src.segmentation import clear_border_artifacts, detect_plate_layout
+
+        timing = {'deskew_ms': 0.0, 'segmentation_ms': 0.0, 'ocr_ms': 0.0, 'postprocess_ms': 0.0}
+        orig_h, orig_w = plate_img.shape[:2]
+        rgb_in = plate_img if (plate_img.ndim == 3 and plate_img.shape[2] == 3) else np.stack([plate_img] * 3, axis=-1)
+
+        t_ocr = time.time()
+        preds = self.fast_ocr.run(rgb_in, return_confidence=True)
+        timing['ocr_ms'] = (time.time() - t_ocr) * 1000.0
+
+        raw_chars: List[str] = []
+        confidences: List[float] = []
+        if preds:
+            pred = preds[0]
+            plate_raw = str(getattr(pred, 'plate', '')).upper()
+            probs_arr = getattr(pred, 'char_probs', None)
+            for idx_c, ch in enumerate(plate_raw):
+                if ch.isalnum():
+                    raw_chars.append(ch)
+                    if probs_arr is not None and idx_c < len(probs_arr):
+                        confidences.append(float(probs_arr[idx_c]))
+                    else:
+                        confidences.append(0.90)
+
+        top_k_candidates = [[(ch, cf)] for ch, cf in zip(raw_chars, confidences)]
+
+        # Phân loại bố cục (1_line vs 2_line) và ước lượng số ký tự dòng 1 (3 vs 4) cho biển 2 dòng 8 ký tự
+        # bằng ảnh nhị phân đã bóc viền (thuần NumPy)
+        g_tmp = rgb_to_gray(plate_img) if plate_img.ndim == 3 else plate_img
+        _, b_tmp = otsu_threshold(g_tmp, invert=True)
+        if float(np.mean(b_tmp > 0)) > 0.55:
+            b_tmp = (255 - b_tmp).astype(np.uint8)
+        b_clean = clear_border_artifacts(b_tmp)
+
+        if hint_layout in ('1_line', '2_line'):
+            layout = hint_layout
+        else:
+            layout = detect_plate_layout((orig_h, orig_w), b_clean, hint=None)
+
+        line1_count = None
+        if layout == '2_line' and len(raw_chars) == 8:
+            bh_t, bw_t = b_clean.shape
+            top_band = b_clean[int(0.10 * bh_t):int(0.48 * bh_t), int(0.06 * bw_t):int(0.94 * bw_t)]
+            bot_band = b_clean[int(0.52 * bh_t):int(0.90 * bh_t), int(0.06 * bw_t):int(0.94 * bw_t)]
+            ink_top = float(np.sum(top_band > 0))
+            ink_bot = float(np.sum(bot_band > 0))
+            if len(raw_chars) >= 4 and raw_chars[3] == '0':
+                line1_count = 3
+            elif ink_bot > 0 and (ink_top / ink_bot) >= 0.84:
+                line1_count = 4
+            else:
+                line1_count = 3
+
+        t_pp = time.time()
+        rule_res = correct_plate_string(
+            raw_chars,
+            layout=layout,
+            top_k_candidates=top_k_candidates,
+            confidences=confidences,
+            line1_count=line1_count
+        )
+        timing['postprocess_ms'] = (time.time() - t_pp) * 1000.0
+        timing['total_ms'] = (time.time() - t0) * 1000.0
+
+        return {
+            'layout': layout,
+            'ocr_mode': 'segmentation_free',
+            'ocr_stage': 'tier2_direct',
+            'skew_angle': 0.0,
+            'straight_plate': plate_img,
+            'binary_plate': b_clean,
+            'char_boxes': [],
+            'char_images': [],
+            'raw_chars': raw_chars,
+            'confidences': confidences,
+            'top_k_candidates': top_k_candidates,
+            'raw_text': rule_res['raw_text'],
+            'corrected_text': rule_res['corrected_text'],
+            'formatted_text': rule_res['formatted_text'],
+            'province': rule_res['province'],
+            'corrections': rule_res['corrections'],
+            'is_reliable': rule_res.get('is_reliable', True),
+            'confidence_status': rule_res.get('confidence_status', 'RELIABLE'),
+            'mutation_count': rule_res.get('mutation_count', 0),
+            'quality_info': quality_info,
+            'timing': timing
+        }
+
+    def process_plate_crop(
+        self,
+        plate_img: np.ndarray,
+        hint_layout: Optional[str] = None,
+        enforce_quality_gate: bool = False
+    ) -> Dict[str, Any]:
         """
         Quy trình xử lý trực tiếp trên ảnh biển số đã crop (hoặc ảnh chụp cận cảnh biển số).
         """
         t0 = time.time()
-        timing = {}
+        timing = {'deskew_ms': 0.0, 'segmentation_ms': 0.0, 'ocr_ms': 0.0, 'postprocess_ms': 0.0}
+        quality_info = self.assess_plate_quality(plate_img)
+
+        if enforce_quality_gate and not quality_info['passed']:
+            timing['total_ms'] = (time.time() - t0) * 1000.0
+            gray_fallback = rgb_to_gray(plate_img) if plate_img.ndim == 3 else plate_img
+            return {
+                'layout': '2_line' if quality_info['aspect_ratio'] < 2.2 else '1_line',
+                'ocr_mode': 'segmentation_free' if self.classifier_type == 'fast_ocr' else 'ccl_char',
+                'ocr_stage': 'blocked_quality',
+                'skew_angle': 0.0,
+                'straight_plate': plate_img,
+                'binary_plate': np.zeros(gray_fallback.shape[:2], dtype=np.uint8),
+                'char_boxes': [],
+                'char_images': [],
+                'raw_chars': [],
+                'confidences': [],
+                'top_k_candidates': [],
+                'raw_text': '',
+                'corrected_text': '',
+                'formatted_text': 'Không đủ chất lượng để nhận dạng',
+                'province': 'Không đủ chất lượng ảnh',
+                'corrections': [f"Cổng chất lượng ảnh từ chối xử lý để tránh đoán sai: {quality_info['reason']}"],
+                'is_reliable': False,
+                'confidence_status': 'LOW_QUALITY_CROP',
+                'mutation_count': 0,
+                'quality_info': quality_info,
+                'timing': timing
+            }
+
+        # Chế độ đọc trực tiếp toàn phần (Segmentation-Free OCR)
+        if self.classifier_type == "fast_ocr" and self.fast_ocr is not None:
+            return self._run_fast_ocr_crop(plate_img, hint_layout, quality_info, t0)
+
+        # Lưu ảnh gốc để Tầng 2 Hybrid (nếu cần) đọc trực tiếp trên độ phân giải gốc chưa co giãn
+        raw_plate_for_tier2 = plate_img
         
-        # Chuẩn hóa kích thước crop về độ phân giải chuẩn (Canonical Plate Scale)
-        # Nếu ảnh crop quá lớn (ảnh chụp độ phân giải cao từ điện thoại), co về chiều cao chuẩn
-        # bằng thuật toán area_resize (trung bình diện tích) để chống răng cưa và đứt nét mảnh số 1, 7,
-        # đồng thời tăng tốc độ phân đoạn CCL từ ~850ms xuống ~15ms (nhanh gấp 30–35 lần).
+        # Chuẩn hóa kích thước crop về dải độ phân giải hợp lý (Canonical Plate Scale: 48–135 px)
+        # - Ảnh quá lớn (h > 180 hoặc w > 500): thu nhỏ về 135 px bằng area_resize (chống răng cưa, tăng tốc 30x)
+        # - Ảnh quá nhỏ từ xa (18 <= h < 32): phóng nhẹ lên 48 px bằng bilinear_resize để cửa sổ
+        #   nhị phân thích nghi hoạt động ổn định; giữ nguyên ảnh cỡ trung bình (32..180 px) để không làm mờ nét.
         orig_h, orig_w = plate_img.shape[:2]
         scale_x, scale_y = 1.0, 1.0
         if orig_h > 180 or orig_w > 500:
@@ -59,6 +273,14 @@ class VietnameseLicensePlatePipeline:
             new_w = max(40, int(round(orig_w * scale)))
             from src.preprocessing import area_resize
             plate_img = area_resize(plate_img, new_h, new_w)
+            scale_x = orig_w / float(new_w)
+            scale_y = orig_h / float(new_h)
+        elif 18 <= orig_h < 32:
+            scale = 48.0 / float(orig_h)
+            new_h = 48
+            new_w = max(40, min(300, int(round(orig_w * scale))))
+            from src.preprocessing import bilinear_resize
+            plate_img = bilinear_resize(plate_img, new_h, new_w)
             scale_x = orig_w / float(new_w)
             scale_y = orig_h / float(new_h)
 
@@ -112,10 +334,11 @@ class VietnameseLicensePlatePipeline:
         raw_chars = [cands[0][0] for cands in top_k_candidates]
         confidences = [cands[0][1] for cands in top_k_candidates]
         
-        # Tinh chỉnh đặc trưng tô-pô hình thái học (Topological Disambiguation):
-        # - Phân định A vs H bằng số lỗ khép kín và độ sâu rãnh đỉnh
+        # Tinh chỉnh đặc trưng tô-pô & hình học (Topological & Structural Disambiguation):
+        # - Phân định A vs H bằng số lỗ khép kín và độ mở rãnh đỉnh
         # - Phân định 6 / 8 / 9 bằng số lỗ và vị trí lỗ tương đối
-        from src.char_disambiguation import disambiguate_689, disambiguate_ah
+        # - Phân định 1 vs 7 bằng thanh ngang đỉnh và khoảng trống giữa-trái
+        from src.char_disambiguation import disambiguate_689, disambiguate_ah, disambiguate_17
         for i, (ch, ch_img, conf, cands) in enumerate(zip(raw_chars, char_images, confidences, top_k_candidates)):
             # 1. Phân định A vs H:
             fixed_ah = disambiguate_ah(ch_img, cands, conf)
@@ -130,6 +353,13 @@ class VietnameseLicensePlatePipeline:
                 raw_chars[i] = fixed_689
                 confidences[i] = max(confidences[i], 0.85)
                 top_k_candidates[i] = [(fixed_689, confidences[i])] + [c for c in cands if c[0] != fixed_689]
+                continue
+            # 3. Phân định 1 vs 7:
+            fixed_17 = disambiguate_17(ch_img, cands, conf)
+            if fixed_17 is not None and fixed_17 != ch:
+                raw_chars[i] = fixed_17
+                confidences[i] = max(confidences[i], 0.85)
+                top_k_candidates[i] = [(fixed_17, confidences[i])] + [c for c in cands if c[0] != fixed_17]
         
         timing['ocr_ms'] = (time.time() - t_start) * 1000.0
         
@@ -139,7 +369,8 @@ class VietnameseLicensePlatePipeline:
             raw_chars,
             layout=layout,
             top_k_candidates=top_k_candidates,
-            confidences=confidences
+            confidences=confidences,
+            line1_count=seg_result.get('line1_count')
         )
         timing['postprocess_ms'] = (time.time() - t_start) * 1000.0
         
@@ -153,8 +384,10 @@ class VietnameseLicensePlatePipeline:
                 for bx, by, bw, bh in char_boxes
             ]
 
-        return {
+        tier1_res = {
             'layout': layout,
+            'ocr_mode': 'ccl_char',
+            'ocr_stage': 'tier1_ccl',
             'skew_angle': skew_angle,
             'straight_plate': straight_plate,
             'binary_plate': binary_plate,
@@ -170,8 +403,62 @@ class VietnameseLicensePlatePipeline:
             'corrections': rule_res['corrections'],
             'is_reliable': rule_res.get('is_reliable', True),
             'confidence_status': rule_res.get('confidence_status', 'RELIABLE'),
+            'mutation_count': rule_res.get('mutation_count', 0),
+            'quality_info': quality_info,
             'timing': timing
         }
+
+        # =====================================================================
+        # HYBRID CASCADE GATE:
+        # Chạy Tầng 1 (100% Thuần NumPy CCL + VietPlateCNN) trước.
+        # CHỈ kích hoạt Tầng 2 (CCT-S-v1 ONNX) khi Tầng 1 chưa đạt đủ 4 tiêu chí tin cậy:
+        #   (1) is_reliable=True, (2) mutation_count <= 1, (3) mean_conf >= 0.85, (4) min_conf >= 0.60
+        # =====================================================================
+        if self.classifier_type == "hybrid" and self.fast_ocr is not None:
+            mean_c1 = float(np.mean(confidences)) if confidences else 0.0
+            min_c1 = float(np.min(confidences)) if confidences else 0.0
+            tier1_confident = (
+                tier1_res['is_reliable']
+                and tier1_res['mutation_count'] <= 1
+                and 7 <= len(raw_chars) <= 9
+                and mean_c1 >= 0.85
+                and min_c1 >= 0.60
+            )
+            if not tier1_confident:
+                tier2_res = self._run_fast_ocr_crop(raw_plate_for_tier2, hint_layout, quality_info, t0)
+                confs_2 = tier2_res.get('confidences', [])
+                mean_c2 = float(np.mean(confs_2)) if confs_2 else 0.0
+
+                use_tier2 = (
+                    (tier2_res['is_reliable'] and not tier1_res['is_reliable'])
+                    or (tier2_res['is_reliable'] and mean_c2 > mean_c1 + 0.03)
+                    or (not tier1_res['is_reliable'] and 7 <= len(tier2_res['raw_chars']) <= 9 and mean_c2 > mean_c1)
+                )
+                if use_tier2:
+                    # Giữ ảnh xử lý Tầng 1 để trực quan hóa đối chứng minh bạch ở Tab 2
+                    tier2_res['ocr_mode'] = 'hybrid_tier2'
+                    tier2_res['ocr_stage'] = 'tier2_rescue'
+                    tier2_res['straight_plate'] = straight_plate
+                    tier2_res['binary_plate'] = binary_plate
+                    tier2_res['skew_angle'] = skew_angle
+                    tier2_res['tier1_summary'] = {
+                        'raw_text': tier1_res['raw_text'],
+                        'formatted_text': tier1_res['formatted_text'],
+                        'mean_conf': mean_c1,
+                        'min_conf': min_c1,
+                        'is_reliable': tier1_res['is_reliable'],
+                    }
+                    tier2_res['timing']['deskew_ms'] = timing['deskew_ms']
+                    tier2_res['timing']['segmentation_ms'] = timing['segmentation_ms']
+                    tier2_res['timing']['ocr_ms'] = timing['ocr_ms'] + tier2_res['timing']['ocr_ms']
+                    tier2_res['timing']['total_ms'] = (time.time() - t0) * 1000.0
+                    tier2_res['corrections'] = [
+                        f"Hybrid Cascade: Tầng 1 Thuần NumPy ('{tier1_res['raw_text']}', TB={mean_c1*100:.1f}%, min={min_c1*100:.1f}%) "
+                        f"chưa đạt ngưỡng tin cậy → Tầng 2 (CCT-S-v1) giải cứu (TB={mean_c2*100:.1f}%)."
+                    ] + list(tier2_res['corrections'])
+                    return tier2_res
+
+        return tier1_res
 
     def process_image(self, car_img: np.ndarray) -> List[Dict[str, Any]]:
         """
@@ -188,54 +475,32 @@ class VietnameseLicensePlatePipeline:
         ar_img = w_img / float(max(h_img, 1))
         
         # 1. Cơ chế Tự động Thích ứng Cận cảnh (Smart Close-up Plate Bypass):
-        # Tự động nhận diện ảnh chụp cận cảnh biển số (ảnh chụp trên bàn hoặc người dùng tự crop từ điện thoại)
-        # dựa trên tỷ lệ khung hình chuẩn biển số VN (biển dài AR ~ 2.4 - 5.5, hoặc biển vuông AR ~ 1.05 - 2.3).
-        # Ràng buộc an toàn:
-        #   - Nếu ảnh nhỏ (pre-cropped): cho phép bypass khi tách đủ ký tự.
-        #   - Nếu ảnh lớn (có thể là ảnh toàn cảnh xe 4:3 hoặc 16:9): CHỈ bypass khi và chỉ khi:
-        #       + Tách đủ 7 đến 9 ký tự hợp lệ và đáng tin cậy (is_reliable)
-        #       + Độ tin cậy OCR trung bình >= 0.82
-        #       + Chiều cao các ký tự đồng đều (std / mean < 0.35)
-        #       + Tổng độ rộng các ký tự chiếm >= 35% chiều rộng ảnh (loại trừ cảnh nền vô tình có 7 cụm viền)
+        # - Khi đã nạp YOLOv8n (mAP@0.5 = 99.18%): CHỈ bypass trước YOLO đối với ảnh crop nhỏ sẵn
+        #   (h <= 260 và w <= 550, như bộ ảnh mẫu chuẩn data/samples). Ảnh lớn chụp gần xe (có lưới tản nhiệt,
+        #   cờ đỏ VIE, cản xe...) PHẢI chạy qua YOLOv8n trước để khoanh khít đúng biển số!
+        # - Khi YOLO không tìm thấy biển nào (ảnh cận cảnh đặt trên bàn kích thước lớn), nhánh fallback bên dưới
+        #   sẽ tiếp nhận với các ràng buộc nghiêm ngặt.
         is_plate_ar = (2.4 <= ar_img <= 5.5) or (1.05 <= ar_img <= 2.3)
-        if is_plate_ar and (h_img <= 1200 and w_img <= 2400):
-            is_small = (h_img <= 260 and w_img <= 550)
+        is_small = (h_img <= 260 and w_img <= 550)
+        if is_plate_ar and is_small:
             crop_res = self.process_plate_crop(car_img)
-            n_chars = len(crop_res.get('char_images', []))
+            n_chars = len(crop_res.get('raw_chars', []))
             if 7 <= n_chars <= 9 and crop_res.get('is_reliable', True):
-                if is_small:
-                    crop_res['detection_box'] = [0, 0, w_img, h_img]
-                    crop_res['detection_score'] = 1.0
-                    crop_res['crop'] = car_img
-                    crop_res['timing']['detection_ms'] = 0.0
-                    return [crop_res]
-                else:
-                    # Ràng buộc nghiêm ngặt cho ảnh lớn để không nhầm cảnh xe 4:3 / 16:9
-                    confs = crop_res.get('confidences', [])
-                    mean_conf = float(np.mean(confs)) if confs else 0.0
-                    c_boxes = crop_res.get('char_boxes', [])
-                    c_heights = [b[3] for b in c_boxes]
-                    mean_h = float(np.mean(c_heights)) if c_heights else 1.0
-                    std_h = float(np.std(c_heights)) if c_heights else 0.0
-                    is_uniform = (std_h / max(mean_h, 1e-3) < 0.35)
-                    total_char_w = sum(b[2] for b in c_boxes)
-                    is_spanning = (total_char_w >= 0.35 * w_img)
-                    
-                    if mean_conf >= 0.82 and is_uniform and is_spanning:
-                        crop_res['detection_box'] = [0, 0, w_img, h_img]
-                        crop_res['detection_score'] = 1.0
-                        crop_res['crop'] = car_img
-                        crop_res['timing']['detection_ms'] = 0.0
-                        return [crop_res]
+                crop_res['detection_box'] = [0, 0, w_img, h_img]
+                crop_res['detection_score'] = 1.0
+                crop_res['crop'] = car_img
+                crop_res['timing']['detection_ms'] = 0.0
+                return [crop_res]
 
-        # 2. Phát hiện biển số trên ảnh xe toàn cảnh bằng YOLOv8
+        # 2. Phát hiện biển số trên ảnh xe toàn cảnh bằng YOLOv8 (2 tầng: Tầng 1 >= 0.30, Tầng 2 cứu hộ 0.10..0.30)
         t_detect = time.time()
-        detected_plates = self.detector.detect_plates(car_img)
+        detected_plates = self.detector.detect_plates(car_img, include_low_conf=True)
         dt_detect = (time.time() - t_detect) * 1000.0
         
         results = []
         for det in detected_plates:
             box = det['box']
+            tier = det.get('tier', 1)
             x1, y1, x2, y2 = box
             
             # Đảm bảo biên hợp lệ
@@ -248,26 +513,73 @@ class VietnameseLicensePlatePipeline:
             crop = car_img[y1:y2, x1:x2]
             if crop.shape[0] < 10 or crop.shape[1] < 10:
                 continue
-                
-            plate_res = self.process_plate_crop(crop, hint_layout=det.get('type'))
+
+            # Áp dụng Cổng chất lượng đầu vào ngay sau Bước 1 để không chạy OCR đoán bừa trên vùng mờ tịt/cắt cụt
+            plate_res = self.process_plate_crop(
+                crop,
+                hint_layout=det.get('type'),
+                enforce_quality_gate=True
+            )
             plate_res['detection_box'] = box
             plate_res['detection_score'] = det.get('score', 1.0)
+            plate_res['detection_tier'] = tier
             plate_res['crop'] = crop
             plate_res['timing']['detection_ms'] = dt_detect
             plate_res['timing']['total_ms'] += dt_detect
-            
+
+            # Nhánh cứu hộ Tầng 2 (0.10 <= score < 0.30, vd: biển vàng ban đêm / biển gắn tem lạ):
+            # CHỈ chấp nhận khi vượt qua đầy đủ Cổng chất lượng + Cổng tin cậy OCR nghiêm ngặt (>= 0.72),
+            # tuyệt đối không sinh biển ảo trên ảnh nền!
+            if tier == 2:
+                confs = plate_res.get('confidences', [])
+                mean_conf = float(np.mean(confs)) if confs else 0.0
+                n_ch = len(plate_res.get('raw_chars', []))
+                if not (
+                    plate_res.get('is_reliable', False)
+                    and 7 <= n_ch <= 9
+                    and mean_conf >= 0.72
+                    and crop.shape[0] >= 28
+                ):
+                    continue
+
             results.append(plate_res)
+
+        # Sắp xếp ưu tiên hiển thị: biển đạt chuẩn tin cậy lên trước, sau đó theo diện tích vùng biển giảm dần
+        if len(results) > 1:
+            results.sort(
+                key=lambda r: (
+                    1 if r.get('is_reliable', False) else 0,
+                    0 if r.get('confidence_status') == 'LOW_QUALITY_CROP' else 1,
+                    r['crop'].shape[0] * r['crop'].shape[1]
+                ),
+                reverse=True
+            )
         
-        # Fallback: CHỈ khi detector không phát hiện được biển nào
-        # VÀ ảnh đầu vào là ảnh cận cảnh (pre-cropped plate), không phải ảnh toàn cảnh xe
+        # Fallback: CHỈ khi YOLOv8n không phát hiện được biển nào
+        # - Trường hợp 1 (ảnh crop nhỏ sẵn): h <= 260, w <= 550 hoặc (1.2 <= AR <= 6.5 và h <= 320)
+        # - Trường hợp 2 (ảnh chụp cận cảnh biển cỡ lớn mà biển chiếm gần trọn khung hình, VD: ảnh chụp sát biển có cờ VIE):
+        #   CHỈ chấp nhận khi thỏa đồng thời 4 điều kiện nghiêm ngặt để tuyệt đối không phát sinh biển ảo trên ảnh nền:
+        #   (1) 7 <= số ký tự <= 9, (2) qua cổng tin cậy (is_reliable=True),
+        #   (3) độ tin cậy OCR trung bình >= 0.80, (4) chiều cao ký tự đồng đều (CV <= 0.25).
         if len(results) == 0:
             h_img, w_img = car_img.shape[:2]
             ar_img = w_img / float(max(h_img, 1))
-            # Điều kiện là ảnh cận cảnh: kích thước nhỏ hoặc tỉ lệ khung hình chuẩn biển số
-            is_closeup = (h_img <= 260 and w_img <= 550) or (1.2 <= ar_img <= 6.5 and h_img <= 320)
-            if is_closeup:
+            is_small_closeup = (h_img <= 260 and w_img <= 550) or (1.2 <= ar_img <= 6.5 and h_img <= 320)
+            is_large_closeup_candidate = (1.05 <= ar_img <= 5.5) and (h_img >= 100 and w_img >= 120)
+            if is_small_closeup or is_large_closeup_candidate:
                 fallback_res = self.process_plate_crop(car_img)
-                if len(fallback_res['char_images']) > 0:
+                n_fb_chars = len(fallback_res.get('raw_chars', []))
+                accept_fallback = False
+                if is_small_closeup and n_fb_chars > 0:
+                    accept_fallback = True
+                elif is_large_closeup_candidate and 7 <= n_fb_chars <= 9 and fallback_res.get('is_reliable', False):
+                    confs = fallback_res.get('confidences', [])
+                    mean_conf = float(np.mean(confs)) if confs else 0.0
+                    heights = [b[3] for b in fallback_res.get('char_boxes', [])]
+                    cv_h = float(np.std(heights) / max(np.mean(heights), 1e-6)) if heights else 0.0
+                    if mean_conf >= 0.80 and cv_h <= 0.25:
+                        accept_fallback = True
+                if accept_fallback:
                     fallback_res['detection_box'] = [0, 0, w_img, h_img]
                     fallback_res['detection_score'] = 1.0
                     fallback_res['crop'] = car_img

@@ -192,9 +192,10 @@ class PlateDetector:
                 warnings.warn(f"Không load được YOLO model: {e}. Dùng Classical detector.")
                 self.yolo_model = None
                 
-    def detect_plates(self, img: np.ndarray) -> List[Dict[str, Any]]:
+    def detect_plates(self, img: np.ndarray, include_low_conf: bool = False) -> List[Dict[str, Any]]:
         if self.yolo_model is not None:
-            results = self.yolo_model(img, verbose=False)
+            yolo_conf = 0.10 if include_low_conf else 0.25
+            results = self.yolo_model(img, conf=yolo_conf, verbose=False)
             boxes = []
             scores = []
             types = []
@@ -228,11 +229,14 @@ class PlateDetector:
                 boxes_np = np.array(boxes, dtype=np.float32)
                 scores_np = np.array(scores, dtype=np.float32)
                 # Áp dụng NMS với ngưỡng IoU = 0.38 kết hợp lọc tỷ lệ bao phủ lọt lòng (IoMIN = 0.55)
-                # để triệt tiêu hoàn toàn các box ảo bị lệch ngang / dính hốc cản xe
+                # để triệt tiêu hoàn toàn các box ảo bị lệch ngang / dính hốc cản xe.
+                # Khi bật include_low_conf=True: giữ thêm ứng viên tầng 2 (0.10 <= score < 0.30)
+                # để pipeline tự kiểm chứng nghiêm ngặt qua Cổng chất lượng + OCR.
+                nms_min_score = 0.10 if include_low_conf else 0.30
                 keep = non_maximum_suppression(
                     boxes_np, scores_np,
                     iou_threshold=0.38,
-                    score_threshold=0.30,
+                    score_threshold=nms_min_score,
                     iomin_threshold=0.55
                 )
                 out = []
@@ -253,7 +257,8 @@ class PlateDetector:
                     out.append({
                         'box': bx_padded,
                         'score': scores[k],
-                        'type': types[k]
+                        'type': types[k],
+                        'tier': 1 if scores[k] >= 0.30 else 2
                     })
                 return self._merge_stacked_plate_boxes(out, img.shape[:2])
             # Khi đã nạp YOLOv8n và mô hình xác nhận không có biển số trong ảnh (ảnh nền),
@@ -262,6 +267,8 @@ class PlateDetector:
                 
         # Dùng bộ phát hiện cổ điển thuần NumPy (chỉ khi không có weights YOLO)
         raw_classical = self.classical.detect(img)
+        for d in raw_classical:
+            d['tier'] = 1
         return self._merge_stacked_plate_boxes(raw_classical, img.shape[:2])
 
     @staticmethod
@@ -308,10 +315,16 @@ class PlateDetector:
                 v_gap = max(0, max(b1[1], b2[1]) - min(b1[3], b2[3]))
                 
                 # Điều kiện hợp nhất thành biển 2 dòng:
-                # 1. Hai box xếp chồng nhau trên dưới (x-overlap >= 55%)
-                # 2. Khoảng cách dọc gần nhau (v_gap <= 40% tổng chiều cao 2 box)
-                # 3. Tỷ lệ khung hình tổng thể hợp thành biển 2 dòng (0.95 <= comb_ar <= 2.3)
-                if min_w > 0 and (x_ol / float(min_w) >= 0.55) and (v_gap <= 0.40 * (h1 + h2)) and (0.95 <= comb_ar <= 2.3):
+                # 1. CẢ HAI khung con đều phải có dáng dẹt 1 dòng (w/h >= 1.8) và độ rộng tương đương
+                #    (tránh gộp nhầm biển vuông hoàn chỉnh với tem/logo ở phía trên nó)
+                # 2. Hai box xếp chồng nhau trên dưới (x-overlap >= 55%)
+                # 3. Khoảng cách dọc gần nhau (v_gap <= 40% tổng chiều cao 2 box)
+                # 4. Tỷ lệ khung hình tổng thể hợp thành biển 2 dòng (0.95 <= comb_ar <= 2.3)
+                ar1 = w1 / float(max(h1, 1))
+                ar2 = w2 / float(max(h2, 1))
+                w_ratio = w1 / float(max(w2, 1))
+                both_flat_strips = (ar1 >= 1.8 and ar2 >= 1.8 and 0.65 <= w_ratio <= 1.55)
+                if both_flat_strips and min_w > 0 and (x_ol / float(min_w) >= 0.55) and (v_gap <= 0.40 * (h1 + h2)) and (0.95 <= comb_ar <= 2.3):
                     pad_x = max(2, int(comb_w * 0.03))
                     pad_y = max(2, int(comb_h * 0.03))
                     comb_box = [
@@ -324,7 +337,8 @@ class PlateDetector:
                     merged.append({
                         'box': comb_box,
                         'score': comb_score,
-                        'type': '2_line'
+                        'type': '2_line',
+                        'tier': min(d1.get('tier', 1), d2.get('tier', 1))
                     })
                     used.add(i)
                     used.add(j)

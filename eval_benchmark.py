@@ -34,7 +34,7 @@ from src.metrics import levenshtein_distance, character_accuracy, full_plate_acc
 from src.pipeline import VietnameseLicensePlatePipeline
 from eval_utils import load_class_names, yolo_label_to_plate, wilson_interval, source_id
 
-DATASET_ROOT = "vietnam license plate 2.v2i.yolov8"
+DATASET_ROOT = "Vietnamese License Plate.v8-train6.yolov8"
 
 
 def md(text) -> str:
@@ -42,10 +42,16 @@ def md(text) -> str:
     return str(text).replace("|", "\\|")
 
 
-def make_pipeline() -> VietnameseLicensePlatePipeline:
+def make_pipeline(classifier_type: str = "pytorch") -> VietnameseLicensePlatePipeline:
+    if classifier_type == "fast_ocr":
+        weights = None
+    elif classifier_type == "numpy":
+        weights = "models/plate_char_numpy.npz"
+    else:
+        weights = "models/plate_char_cnn.pth"
     return VietnameseLicensePlatePipeline(
-        classifier_type="pytorch",
-        classifier_weights="models/plate_char_cnn.pth",
+        classifier_type=classifier_type,
+        classifier_weights=weights,
         yolo_weights="models/best.pt" if os.path.exists("models/best.pt") else None,
     )
 
@@ -203,7 +209,8 @@ def _list_split(root: str, split: str):
 
 
 def benchmark_real_dataset(root: str = DATASET_ROOT, split: str = "test",
-                           limit: int = None, exclude_leaked: bool = True):
+                           limit: int = None, exclude_leaked: bool = True,
+                           classifier_type: str = "pytorch"):
     print("=" * 68)
     print(f"THỬ NGHIỆM 3: ĐẦU CUỐI TRÊN ẢNH THẬT (Roboflow, tập '{split}')")
     print("=" * 68)
@@ -214,6 +221,7 @@ def benchmark_real_dataset(root: str = DATASET_ROOT, split: str = "test",
         print(f"[THÔNG BÁO] Không tìm thấy dữ liệu tại '{root}/{split}/images' hoặc '{yaml_path}'")
         return {}
     names = load_class_names(yaml_path)
+    has_char_labels = any(len(n) == 1 for n in names)
 
     # --- Kiểm tra trùng ảnh gốc giữa tập đánh giá và các tập còn lại
     leaked_ids = set()
@@ -226,7 +234,152 @@ def benchmark_real_dataset(root: str = DATASET_ROOT, split: str = "test",
         print(f"Kiểm tra rò rỉ dữ liệu: {len(leaked_ids)} ảnh gốc của tập '{split}' cũng xuất hiện ở train/valid"
               f"{' (sẽ loại khỏi đánh giá)' if leaked_ids else ''}.")
 
-    # --- Lập danh sách (ảnh, Ground Truth)
+    # --- Chế độ A: Bộ dữ liệu 1 lớp khung biển số (VD: Vietnamese License Plate.v8-train6.yolov8)
+    if not has_char_labels:
+        eval_imgs = [p for p in imgs if source_id(os.path.basename(p)) not in leaked_ids]
+        skipped_leak = len(imgs) - len(eval_imgs)
+        if limit:
+            eval_imgs = eval_imgs[:limit]
+        print(f"Bộ dữ liệu chỉ có nhãn khung biển số ({names}). Đánh giá Detection (IoU >= 0.50) + Pipeline đầu cuối trên {len(eval_imgs)} ảnh (loại {skipped_leak} ảnh trùng).")
+        if not eval_imgs:
+            return {}
+
+        def _box_iou(b1, b2) -> float:
+            ix1, iy1 = max(b1[0], b2[0]), max(b1[1], b2[1])
+            ix2, iy2 = min(b1[2], b2[2]), min(b1[3], b2[3])
+            inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+            a1 = max(0.0, b1[2] - b1[0]) * max(0.0, b1[3] - b1[1])
+            a2 = max(0.0, b2[2] - b2[0]) * max(0.0, b2[3] - b2[1])
+            return inter / max(a1 + a2 - inter, 1e-6)
+
+        pipeline = make_pipeline(classifier_type)
+        pipeline.process_image(np.array(Image.open(eval_imgs[0]).convert("RGB")))  # warm-up
+
+        tp = fp = fn = bg_imgs = bg_fp_rel = 0
+        total_det = low_q = rel_cnt = tier1_ok = tier2_ok = 0
+        matched_ious, lat_list, conf_list, rows = [], [], [], []
+
+        for i, p in enumerate(eval_imgs, 1):
+            fname = os.path.basename(p)
+            lbl = os.path.join(root, split, "labels", os.path.splitext(fname)[0] + ".txt")
+            img = np.array(Image.open(p).convert("RGB"))
+            H, W = img.shape[:2]
+
+            gt_boxes = []
+            if os.path.exists(lbl):
+                with open(lbl, encoding="utf-8") as f:
+                    for line in f:
+                        parts = line.split()
+                        if len(parts) >= 5:
+                            xc, yc, bw, bh = [float(v) for v in parts[1:5]]
+                            gt_boxes.append([(xc - bw / 2) * W, (yc - bh / 2) * H, (xc + bw / 2) * W, (yc + bh / 2) * H])
+            if not gt_boxes:
+                bg_imgs += 1
+
+            t0 = time.perf_counter()
+            results = pipeline.process_image(img)
+            dt = (time.perf_counter() - t0) * 1000.0
+            lat_list.append(dt)
+
+            pred_boxes = [r["detection_box"] for r in results if "detection_box" in r]
+            used_gt = set()
+            img_tp = 0
+            for pb in pred_boxes:
+                best_j, best_iou = -1, 0.0
+                for j, gb in enumerate(gt_boxes):
+                    if j in used_gt:
+                        continue
+                    iou_val = _box_iou(pb, gb)
+                    if iou_val > best_iou:
+                        best_iou, best_j = iou_val, j
+                if best_iou >= 0.50 and best_j >= 0:
+                    used_gt.add(best_j)
+                    tp += 1
+                    img_tp += 1
+                    matched_ious.append(best_iou)
+                else:
+                    fp += 1
+            fn += len(gt_boxes) - len(used_gt)
+
+            if not gt_boxes and any(r.get("is_reliable", False) for r in results):
+                bg_fp_rel += 1
+
+            for r in results:
+                total_det += 1
+                if r.get("confidence_status") == "LOW_QUALITY_CROP":
+                    low_q += 1
+                if r.get("is_reliable", False):
+                    rel_cnt += 1
+                    if r.get("ocr_stage") == "tier1_ccl":
+                        tier1_ok += 1
+                    elif r.get("ocr_stage") in ("tier2_rescue", "tier2_direct"):
+                        tier2_ok += 1
+                    if r.get("confidences"):
+                        conf_list.append(float(np.mean(r["confidences"])))
+
+            best_txt = results[0].get("formatted_text", "") if results else ""
+            rows.append({
+                "filename": fname,
+                "n_gt": len(gt_boxes),
+                "n_pred": len(results),
+                "tp": img_tp,
+                "best_formatted": best_txt,
+                "best_reliable": int(results[0].get("is_reliable", False)) if results else 0,
+                "best_status": results[0].get("confidence_status", "NO_PLATE") if results else "NO_PLATE",
+                "latency_ms": round(dt, 1),
+            })
+            if i % 40 == 0 or i == len(eval_imgs):
+                print(f"  ... {i}/{len(eval_imgs)}")
+
+        prec = tp / max(tp + fp, 1) * 100.0
+        rec = tp / max(tp + fn, 1) * 100.0
+        f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) > 0 else 0.0
+        mean_iou = float(np.mean(matched_ious)) if matched_ious else 0.0
+        readable_det = max(total_det - low_q, 0)
+        rel_rate_readable = rel_cnt / max(readable_det, 1) * 100.0
+        mean_conf = float(np.mean(conf_list)) * 100.0 if conf_list else 0.0
+        mean_lat = float(np.mean(lat_list))
+        p95_lat = float(np.percentile(lat_list, 95))
+        fps = 1000.0 / mean_lat if mean_lat > 0 else 0.0
+
+        summary = {
+            "dataset": root, "split": split, "mode": "box_only_detection_and_pipeline",
+            "n_images": len(eval_imgs), "n_excluded_leaked": skipped_leak,
+            "n_gt_plates": tp + fn, "n_pred_plates": total_det,
+            "tp": tp, "fp": fp, "fn": fn,
+            "precision_iou50": round(prec, 2), "recall_iou50": round(rec, 2),
+            "f1_iou50": round(f1, 2), "mean_iou_tp": round(mean_iou, 4),
+            "blocked_low_quality": low_q, "readable_detected": readable_det,
+            "reliable_plates": rel_cnt, "reliable_rate_of_readable": round(rel_rate_readable, 2),
+            "mean_char_confidence": round(mean_conf, 2),
+            "bg_images": bg_imgs, "bg_false_positive_reliable": bg_fp_rel,
+            "mean_latency_ms": round(mean_lat, 1), "latency_p95_ms": round(p95_lat, 1),
+            "fps": round(fps, 2),
+        }
+
+        print("\n" + "=" * 68)
+        print(f"KẾT QUẢ TRÊN {len(eval_imgs)} ẢNH THẬT ({root}, tập '{split}'):")
+        print(f"-> Phát hiện biển (IoU >= 0.50): Precision = {prec:.2f}% | Recall = {rec:.2f}% | F1 = {f1:.2f}% | Mean IoU = {mean_iou:.3f}")
+        print(f"-> Tổng biển GT / Phát hiện:     {tp + fn} GT | {total_det} phát hiện (TP={tp}, FP={fp}, FN={fn})")
+        print(f"-> Cổng chất lượng chặn mờ/nhỏ:  {low_q} vùng | Đủ điều kiện đọc: {readable_det} biển")
+        print(f"-> Vượt cổng tin cậy OCR+Luật:   {rel_cnt}/{readable_det} ({rel_rate_readable:.1f}% biển đủ điều kiện) | Mean Char Conf = {mean_conf:.2f}%")
+        if classifier_type == "hybrid":
+            print(f"-> Phân bổ Hybrid Cascade:       Tầng 1 (Thuần NumPy) = {tier1_ok} | Tầng 2 (CCT-S-v1 giải cứu) = {tier2_ok}")
+        print(f"-> Biển ảo tin cậy trên ảnh nền: {bg_fp_rel}/{bg_imgs} ảnh nền")
+        print(f"-> Thời gian xử lý / ảnh:        {mean_lat:.1f} ms (p95 = {p95_lat:.1f} ms) ~ {fps:.1f} ảnh/giây trên CPU")
+        print("=" * 68)
+
+        os.makedirs("reports", exist_ok=True)
+        with open(f"reports/real_{split}_results.csv", "w", newline="", encoding="utf-8-sig") as f:
+            wtr = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+            wtr.writeheader()
+            wtr.writerows(rows)
+        with open(f"reports/real_{split}_summary.json", "w", encoding="utf-8") as f:
+            json.dump(summary, f, ensure_ascii=False, indent=2)
+        print(f"\nĐã lưu: reports/real_{split}_results.csv và reports/real_{split}_summary.json\n")
+        return summary
+
+    # --- Chế độ B: Bộ dữ liệu có nhãn từng ký tự (22 lớp) -> ghép Ground Truth chuỗi biển số
     items, skipped_leak, skipped_label = [], 0, 0
     for p in imgs:
         fname = os.path.basename(p)
@@ -340,6 +493,7 @@ if __name__ == "__main__":
     ap.add_argument("--split", default="test", choices=["train", "valid", "test"])
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--include-leaked", action="store_true", help="không loại ảnh trùng giữa các tập")
+    ap.add_argument("--classifier", default="hybrid", choices=["hybrid", "pytorch", "numpy", "fast_ocr"], help="chế độ OCR")
     a = ap.parse_args()
 
     if a.only in (None, 1):
@@ -347,4 +501,4 @@ if __name__ == "__main__":
     if a.only in (None, 2):
         benchmark_pipeline_samples()
     if a.only in (None, 3):
-        benchmark_real_dataset(a.root, a.split, a.limit, exclude_leaked=not a.include_leaked)
+        benchmark_real_dataset(a.root, a.split, a.limit, exclude_leaked=not a.include_leaked, classifier_type=a.classifier)

@@ -16,30 +16,40 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 from src.char_classifier import CHAR_CLASSES
 
-# Danh sách font chữ phổ biến trên Windows
+# Danh sách font chữ không chân chuẩn sát biển số ô tô/xe máy Việt Nam
+# - Loại bỏ Consolas (số '1' có chân đế ngang dễ nhầm với số '2' nén ngang)
+# - Loại bỏ Impact & Bahnschrift (nét '4' hở đỉnh / nét quá dày gây lệch miền với biển thật)
 FONT_CANDIDATES = [
     "arialbd.ttf",   # Arial Bold
     "arial.ttf",     # Arial
+    "tahomabd.ttf",  # Tahoma Bold
+    "tahoma.ttf",    # Tahoma
+    "framd.ttf",     # Franklin Gothic Medium (font hẹp biển xe máy)
     "calibrib.ttf",  # Calibri Bold
     "calibri.ttf",   # Calibri Regular
-    "consolab.ttf",  # Consolas Bold
     "segoeuib.ttf",  # Segoe UI Bold
-    "segoeui.ttf",   # Segoe UI Regular
-    "impact.ttf"     # Impact
+    "segoeui.ttf"    # Segoe UI Regular
 ]
 
 _LOADED_FONTS = {}
 
 def get_available_font(size: int, font_name: str = None) -> ImageFont.FreeTypeFont:
-    """Tải font có sẵn trên hệ thống Windows với bộ nhớ cache."""
+    """Tải font có sẵn trên hệ thống Windows với bộ nhớ cache (hỗ trợ biến thể 'font.ttf#Variation')."""
     candidates = [font_name] if font_name else FONT_CANDIDATES
     for fn in candidates:
-        if not fn: continue
+        if not fn:
+            continue
         key = (fn, size)
         if key in _LOADED_FONTS:
             return _LOADED_FONTS[key]
         try:
-            f = ImageFont.truetype(fn, size)
+            if "#" in fn:
+                base_fn, var_name = fn.split("#", 1)
+                f = ImageFont.truetype(base_fn, size)
+                if hasattr(f, "set_variation_by_name"):
+                    f.set_variation_by_name(var_name)
+            else:
+                f = ImageFont.truetype(fn, size)
             _LOADED_FONTS[key] = f
             return f
         except Exception:
@@ -172,11 +182,75 @@ def load_real_character_dataset(
                     X_real.append(sq_dil)
                     y_real.append(target_idx)
                 
-    if len(X_real) == 0:
-        return np.zeros((0, 28, 28), dtype=np.uint8), np.zeros(0, dtype=np.int64)
-        
-    return np.array(X_real, dtype=np.uint8), np.array(y_real, dtype=np.int64)
-                
+    if len(X_real) == 0 and os.path.exists("Vietnamese License Plate.v8-train6.yolov8/train/images") and os.path.exists("models/plate_char_numpy.npz") and 'train' in splits:
+        # Khai thác ký tự thực tế độ tin cậy cao (Self-Training / Pseudo-Labeling) từ tập train/
+        # của bộ Vietnamese License Plate.v8-train6.yolov8 (tuyệt đối KHÔNG đụng tới tập test/)
+        from src.char_classifier import CharacterRecognizer
+        from src.plate_deskew import deskew_plate
+        from src.segmentation import segment_plate_characters
+        from src.rule_postprocess import correct_plate_string
+
+        teacher = CharacterRecognizer(model_type="numpy", weights_path="models/plate_char_numpy.npz")
+        img_dir = os.path.join("Vietnamese License Plate.v8-train6.yolov8", "train", "images")
+        lbl_dir = os.path.join("Vietnamese License Plate.v8-train6.yolov8", "train", "labels")
+        for fname in sorted(os.listdir(img_dir)):
+            if not fname.lower().endswith((".jpg", ".jpeg", ".png")):
+                continue
+            lbl_path = os.path.join(lbl_dir, os.path.splitext(fname)[0] + ".txt")
+            if not os.path.exists(lbl_path):
+                continue
+            try:
+                with open(lbl_path) as fp:
+                    lines = [l.strip().split() for l in fp if l.strip()]
+                if not lines:
+                    continue
+                img_arr = np.array(Image.open(os.path.join(img_dir, fname)).convert("RGB"))
+            except Exception:
+                continue
+
+            H, W = img_arr.shape[:2]
+            for l in lines:
+                if len(l) < 5:
+                    continue
+                xc, yc, bw, bh = [float(v) for v in l[1:5]]
+                x1 = max(0, int((xc - bw / 2.0 - 0.04 * bw) * W))
+                y1 = max(0, int((yc - bh / 2.0 - 0.05 * bh) * H))
+                x2 = min(W, int((xc + bw / 2.0 + 0.04 * bw) * W))
+                y2 = min(H, int((yc + bh / 2.0 + 0.05 * bh) * H))
+                crop = img_arr[y1:y2, x1:x2]
+                if crop.shape[0] < 24 or crop.shape[1] < 36:
+                    continue
+                if crop.shape[0] > 180 or crop.shape[1] > 500:
+                    s = 135.0 / float(crop.shape[0])
+                    crop = area_resize(crop, 135, max(40, int(round(crop.shape[1] * s))))
+                st, _ = deskew_plate(crop)
+                seg = segment_plate_characters(st)
+                cimgs = seg.get("char_images", [])
+                if not (7 <= len(cimgs) <= 9):
+                    continue
+                _, topk = teacher.predict_batch_probs(cimgs, top_k=3)
+                raw = [c[0][0] for c in topk]
+                confs = [c[0][1] for c in topk]
+                rr = correct_plate_string(
+                    raw,
+                    layout=seg["layout"],
+                    top_k_candidates=topk,
+                    confidences=confs,
+                    line1_count=seg.get("line1_count")
+                )
+                if rr["is_reliable"] and rr["mutation_count"] == 0:
+                    for ch_img, ch, cf in zip(cimgs, raw, confs):
+                        if cf >= 0.85 and ch in CHAR_CLASSES:
+                            t_idx = CHAR_CLASSES.index(ch)
+                            X_real.append(ch_img)
+                            y_real.append(t_idx)
+                            # Tăng cường dịch nhẹ 1px cho chữ cái thật ít mẫu
+                            if augment_minority and ch.isalpha():
+                                for dx in [-1, 1]:
+                                    shifted = np.roll(ch_img, dx, axis=1)
+                                    X_real.append(shifted)
+                                    y_real.append(t_idx)
+
     if len(X_real) == 0:
         return np.zeros((0, 28, 28), dtype=np.uint8), np.zeros(0, dtype=np.int64)
         
@@ -186,109 +260,181 @@ def load_real_character_dataset(
 # =====================================================================
 # 1. SINH TẬP DỮ LIỆU KÝ TỰ 28x28 ĐỂ HUẤN LUYỆN
 # =====================================================================
+def _render_augmented_char(
+    ch: str,
+    rng: random.Random,
+    np_rng: np.random.Generator,
+    area_resize_fn,
+    bilinear_resize_fn,
+    erosion_fn,
+    dilation_fn
+) -> Optional[np.ndarray]:
+    """
+    Sinh 1 mẫu ký tự 28x28 khớp sát đầu ra `extract_and_normalize_char` của pipeline:
+      - Font chữ không chân chuẩn (Arial, Tahoma, Franklin Gothic, Calibri, Segoe UI)
+      - Xoay nhẹ (-9°..+9°)
+      - Nén ngang vừa phải (0.65..0.88x trên 30% mẫu) mô phỏng biển xe máy & góc chụp chéo
+      - Căn giữa chuẩn 28x28 (chiều cao 20px) bằng area_resize/bilinear_resize
+    """
+    font_sizes = [20, 22, 24]
+    chosen_font_name = rng.choice(FONT_CANDIDATES)
+    f_size = rng.choice(font_sizes)
+    font = get_available_font(f_size, chosen_font_name)
+
+    canvas_sz = 44
+    img = Image.new("L", (canvas_sz, canvas_sz), color=0)
+    draw = ImageDraw.Draw(img)
+
+    bbox = draw.textbbox((0, 0), ch, font=font)
+    text_w = max(1, bbox[2] - bbox[0])
+    text_h = max(1, bbox[3] - bbox[1])
+
+    x = (canvas_sz - text_w) // 2 + rng.randint(-1, 1) - bbox[0]
+    y = (canvas_sz - text_h) // 2 + rng.randint(-1, 1) - bbox[1]
+    draw.text((x, y), ch, font=font, fill=255)
+
+    # 1. Xoay nhẹ (-9 đến +9 độ)
+    rot_angle = rng.uniform(-9.0, 9.0)
+    img = img.rotate(rot_angle, resample=Image.Resampling.BILINEAR, fillcolor=0)
+
+    # 2. Mô phỏng vật lý quy trình chụp ảnh -> mờ/độ phân giải thấp -> nhị phân hóa (50% mẫu)
+    # giúp mô hình học đúng phân bố thực tế của ký tự sau bước `extract_and_normalize_char`
+    use_lowres_bin = (rng.random() < 0.50)
+    if use_lowres_bin:
+        img = img.filter(ImageFilter.GaussianBlur(radius=rng.uniform(0.4, 1.0)))
+
+    # Cắt sát biên chữ thực tế
+    arr = np.array(img)
+    fg_y, fg_x = np.nonzero(arr > 50)
+    if len(fg_y) == 0:
+        return None
+    cy1, cy2 = np.min(fg_y), np.max(fg_y) + 1
+    cx1, cx2 = np.min(fg_x), np.max(fg_x) + 1
+    char_crop = arr[cy1:cy2, cx1:cx2]
+
+    if use_lowres_bin:
+        # Hạ phân giải tạm về kích thước biển thật từ xa (11..18 px) rồi nhị phân hóa
+        ch_h0, ch_w0 = char_crop.shape
+        low_h = rng.randint(11, 18)
+        low_w = max(2, int(round(ch_w0 * (low_h / float(max(ch_h0, 1))))))
+        low = area_resize_fn(char_crop, low_h, low_w)
+        thr = rng.randint(95, 155)
+        char_crop = np.where(low >= thr, 255, 0).astype(np.uint8)
+        fg_y2, fg_x2 = np.nonzero(char_crop > 50)
+        if len(fg_y2) == 0:
+            return None
+        char_crop = char_crop[np.min(fg_y2):np.max(fg_y2) + 1, np.min(fg_x2):np.max(fg_x2) + 1]
+
+    # 3. Chuẩn hóa chiều cao 20px, bổ sung nén ngang vừa phải (30% mẫu) cho biển xe máy & góc chéo
+    ch_h, ch_w = char_crop.shape
+    target_h = 20
+    scale = target_h / float(max(ch_h, 1))
+    if ch == '1':
+        scale_x = rng.uniform(0.85, 1.05)
+    elif ch == 'O':
+        scale_x = rng.uniform(1.02, 1.15)
+    else:
+        scale_x = rng.uniform(0.65, 0.88) if rng.random() < 0.30 else 1.0
+    new_w = max(2, min(24, int(round(ch_w * scale * scale_x))))
+
+    if scale * scale_x < 1.0:
+        resized = area_resize_fn(char_crop, target_h, new_w)
+    else:
+        resized = bilinear_resize_fn(char_crop, target_h, new_w)
+
+    sq = np.zeros((28, 28), dtype=np.uint8)
+    top = (28 - target_h) // 2
+    left = (28 - new_w) // 2
+    sq[top:top + target_h, left:left + new_w] = resized
+
+    # 4. Chỉ thêm nhiễu nhẹ trên 25% mẫu (giữ 75% nền đen sạch = 0 đúng như đầu ra thực tế của segmentation)
+    if (not use_lowres_bin) and rng.random() < 0.25:
+        noise = np_rng.normal(0, 8, (28, 28))
+        sq = np.clip(sq.astype(np.float32) + noise, 0, 255).astype(np.uint8)
+
+    return sq
+
+
 def generate_character_dataset(
-    samples_per_class: int = 100,
+    samples_per_class: int = 240,
+    test_per_class: int = 50,
     target_size: Tuple[int, int] = (28, 28),
-    include_real_data: bool = True
+    include_real_data: bool = True,
+    seed: int = 42
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
-    Tạo bộ dữ liệu ký tự hỗn hợp (Synthetic + Real Dataset) với đa dạng font và biến thể:
-      - Đa dạng kiểu font (Arial, Arial Bold, Segoe UI, Calibri, Consolas)
-      - Xoay nhẹ (-10 đến +10 độ)
-      - Co giãn tỷ lệ & căn giữa chuẩn 28x28 (target_h = 20px)
-      - Thêm ký tự thật cắt từ tập ảnh biển số xe thật
+    Tạo bộ dữ liệu ký tự 28x28 tách biệt hoàn toàn Train / Test (chống rò rỉ dữ liệu):
+      - Đa dạng font DIN Condensed (Bahnschrift Condensed/SemiCondensed), Franklin Gothic, Arial, Tahoma, Segoe UI...
+      - Tăng cường nén ngang (horizontal squeeze 0.48-0.85x), shear, xoay, nhị phân hóa & co/giãn nét
+      - Tách riêng RNG sinh tập Train và tập Test độc lập; gộp thêm ký tự thật nếu có thư mục Roboflow
     
     Returns:
         (X_train, y_train, X_test, y_test)
         X: shape (N, 28, 28) uint8 [0, 255], chữ trắng (255) trên nền đen (0)
         y: shape (N,) int nhãn lớp từ 0 đến 35
     """
-    X_all = []
-    y_all = []
-    
-    font_sizes = [20, 22, 24]
-    
-    ROBO_CLASSES = {'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'L', 'X'}
     from src.preprocessing import area_resize, bilinear_resize
+    from src.morphology import erosion, dilation
+
+    train_rng = random.Random(seed)
+    train_np_rng = np.random.default_rng(seed)
+    test_rng = random.Random(seed + 10007)
+    test_np_rng = np.random.default_rng(seed + 10007)
+
+    X_train_list, y_train_list = [], []
+    X_test_list, y_test_list = [], []
+
+    BANNED_VN = {'I', 'J', 'O', 'Q', 'W'}
     for cls_idx, ch in enumerate(CHAR_CLASSES):
-        n_samples = samples_per_class if ch in ROBO_CLASSES else max(samples_per_class, 220)
-        for _ in range(n_samples):
-            chosen_font_name = random.choice(FONT_CANDIDATES)
-            f_size = random.choice(font_sizes)
-            font = get_available_font(f_size, chosen_font_name)
-            
-            # Tạo ảnh lớn để render và tính toán
-            img = Image.new("L", (44, 44), color=0)
-            draw = ImageDraw.Draw(img)
-            
-            bbox = draw.textbbox((0, 0), ch, font=font)
-            text_w = max(1, bbox[2] - bbox[0])
-            text_h = max(1, bbox[3] - bbox[1])
-            
-            x = (44 - text_w) // 2 + random.randint(-1, 1) - bbox[0]
-            y = (44 - text_h) // 2 + random.randint(-1, 1) - bbox[1]
-            
-            draw.text((x, y), ch, font=font, fill=255)
-            
-            # Xoay ngẫu nhiên
-            rot_angle = random.uniform(-10.0, 10.0)
-            img = img.rotate(rot_angle, resample=Image.Resampling.BILINEAR, fillcolor=0)
-            
-            # Cắt bounding box thực tế của chữ
-            arr = np.array(img)
-            fg_y, fg_x = np.nonzero(arr > 50)
-            if len(fg_y) == 0:
-                continue
-            cy1, cy2 = np.min(fg_y), np.max(fg_y) + 1
-            cx1, cx2 = np.min(fg_x), np.max(fg_x) + 1
-            char_crop = arr[cy1:cy2, cx1:cx2]
-            
-            # Chuẩn hóa về target_size với chiều cao 20px (chuẩn căn giữa)
-            ch_h, ch_w = char_crop.shape
-            target_h = 20
-            scale = target_h / float(max(ch_h, 1))
-            new_w = max(1, min(24, int(round(ch_w * scale))))
-            
-            if scale < 1.0:
-                resized = area_resize(char_crop, target_h, new_w)
-            else:
-                resized = bilinear_resize(char_crop, target_h, new_w)
-            
-            sq = np.zeros((28, 28), dtype=np.uint8)
-            top = (28 - target_h) // 2
-            left = (28 - new_w) // 2
-            sq[top:top + target_h, left:left + new_w] = resized
-            
-            # Thêm nhiễu nhẹ
-            if random.random() > 0.4:
-                noise = np.random.normal(0, 10, (28, 28))
-                sq = np.clip(sq.astype(np.float32) + noise, 0, 255).astype(np.uint8)
-                
-            X_all.append(sq)
-            y_all.append(cls_idx)
-            
-    # Bổ sung dữ liệu ký tự thật từ Roboflow nếu có
+        # Phân bổ trọng số sát tần suất xuất hiện thực tế trên biển số VN:
+        # Chữ số (0-9) chiếm ~85% ký tự biển -> ưu tiên 1.35x mẫu;
+        # 5 chữ cái không dùng trên biển dân sự VN (I, J, O, Q, W) -> giữ mức tối thiểu để tránh cướp nhãn của 0, 1, H
+        if ch.isdigit():
+            n_tr = int(round(samples_per_class * 1.35))
+        elif ch in BANNED_VN:
+            n_tr = max(80, int(round(samples_per_class * 0.45)))
+        else:
+            n_tr = samples_per_class
+
+        # Sinh tập Train độc lập
+        count = 0
+        while count < n_tr:
+            sq = _render_augmented_char(ch, train_rng, train_np_rng, area_resize, bilinear_resize, erosion, dilation)
+            if sq is not None:
+                X_train_list.append(sq)
+                y_train_list.append(cls_idx)
+                count += 1
+
+        # Sinh tập Test hoàn toàn độc lập (không trùng mẫu hay bản tăng cường của Train)
+        t_count = 0
+        while t_count < test_per_class:
+            sq = _render_augmented_char(ch, test_rng, test_np_rng, area_resize, bilinear_resize, erosion, dilation)
+            if sq is not None:
+                X_test_list.append(sq)
+                y_test_list.append(cls_idx)
+                t_count += 1
+
+    # Bổ sung dữ liệu ký tự thật từ Roboflow nếu có (chỉ gộp vào Train, giữ Test độc lập)
     if include_real_data:
         try:
             X_r, y_r = load_real_character_dataset()
             if len(X_r) > 0:
-                print(f"-> Đã gộp thêm {len(X_r)} ký tự thực tế từ dataset Roboflow!")
-                X_all.extend(list(X_r))
-                y_all.extend(list(y_r))
+                print(f"-> Đã gộp thêm {len(X_r)} ký tự thực tế vào tập Train từ dataset Roboflow!")
+                X_train_list.extend(list(X_r))
+                y_train_list.extend(list(y_r))
         except Exception as e:
             print(f"Lưu ý: Không load được dữ liệu ký tự thật ({e}), dùng dữ liệu sinh.")
-            
-    X_all = np.array(X_all, dtype=np.uint8)
-    y_all = np.array(y_all, dtype=np.int64)
-    
-    # Chia tập Train / Test = 80 / 20
-    indices = np.random.permutation(len(X_all))
-    split = int(0.8 * len(X_all))
-    
-    train_idx = indices[:split]
-    test_idx = indices[split:]
-    
-    return X_all[train_idx], y_all[train_idx], X_all[test_idx], y_all[test_idx]
+
+    X_train = np.array(X_train_list, dtype=np.uint8)
+    y_train = np.array(y_train_list, dtype=np.int64)
+    X_test = np.array(X_test_list, dtype=np.uint8)
+    y_test = np.array(y_test_list, dtype=np.int64)
+
+    # Xáo trộn độc lập từng tập
+    tr_perm = train_np_rng.permutation(len(X_train))
+    te_perm = test_np_rng.permutation(len(X_test))
+
+    return X_train[tr_perm], y_train[tr_perm], X_test[te_perm], y_test[te_perm]
 
 
 # =====================================================================

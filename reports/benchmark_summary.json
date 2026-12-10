@@ -2,6 +2,12 @@
   "full_plate_accuracy": 100.0,
   "mean_character_accuracy": 100.0,
   "mean_levenshtein": 0.0,
-  "mean_latency_ms": 621.5524332863944,
-  "fps": 1.6088747247156658
+  "mean_latency_ms": 791.1112649100168,
+  "fps": 1.2640446980789015,
+  "latency_p95_ms": 1258.9325428009033,
+  "n_images": 7,
+  "full_plate_ci95": [
+    64.56611570247934,
+    100.0
+  ]
 }

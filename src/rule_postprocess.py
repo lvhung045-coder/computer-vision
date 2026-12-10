@@ -90,7 +90,8 @@ def correct_plate_string(
     raw_chars: List[str],
     layout: str = '1_line',
     top_k_candidates: Optional[List[List[Tuple[str, float]]]] = None,
-    confidences: Optional[List[float]] = None
+    confidences: Optional[List[float]] = None,
+    line1_count: Optional[int] = None
 ) -> Dict[str, Any]:
     """
     Áp dụng quy tắc cú pháp biển số Việt Nam (TT 24/2023/TT-BCA) kết hợp N-Best Beam Search & Sequence Consensus:
@@ -147,7 +148,11 @@ def correct_plate_string(
     # Khi n < 7 hoặc n > 10: bị mất ký tự hoặc dính viền nặng.
     # Tuyệt đối KHÔNG tự ý suy diễn, ép đổi mã tỉnh hay gượng ép chuỗi thành biển giả!
     # -------------------------------------------------------------
-    if n < 7 or n > 10:
+    # Quy chuẩn biển số VN (Thông tư 24/2023/TT-BCA):
+    # - Biển 2 dòng tối đa 9 ký tự (4 dòng trên + 5 dòng dưới)
+    # - Biển 1 dòng tối đa 9 ký tự (cho qua 10 để cắt 1 ký tự rác cuối mép)
+    max_allowed_len = 9 if layout == '2_line' else 10
+    if n < 7 or n > max_allowed_len:
         return {
             'raw_text': raw_str,
             'corrected_text': raw_str,
@@ -163,8 +168,8 @@ def correct_plate_string(
     
     def pick_letter(idx: int, cur: str) -> str:
         if top_k_candidates and idx < len(top_k_candidates):
-            for cand_ch, _ in top_k_candidates[idx]:
-                if cand_ch.isalpha():
+            for cand_ch, cand_p in top_k_candidates[idx]:
+                if cand_ch.isalpha() and cand_ch not in BANNED_CIVILIAN_LETTERS and cand_p >= 0.15:
                     return cand_ch
         return to_letter(cur)
 
@@ -184,8 +189,8 @@ def correct_plate_string(
                     corrections_log.append(f"Vị trí {i} (mã tỉnh): đổi '{corrected[i]}' -> '{fixed}'")
                     corrected[i] = fixed
                     
-        # Vị trí 2: Phải là chữ
-        if n > 2 and not corrected[2].isalpha():
+        # Vị trí 2: Phải là chữ cái dân sự hợp lệ (loại trừ chữ cấm I, J, O, Q, W)
+        if n > 2 and (not corrected[2].isalpha() or corrected[2] in BANNED_CIVILIAN_LETTERS):
             fixed = pick_letter(2, corrected[2])
             if fixed != corrected[2]:
                 corrections_log.append(f"Vị trí 2 (sê-ri): đổi '{corrected[2]}' -> '{fixed}'")
@@ -250,16 +255,35 @@ def correct_plate_string(
             if fixed != corrected[1]:
                 corrections_log.append(f"Vị trí 1: '{corrected[1]}' -> '{fixed}'")
                 corrected[1] = fixed
-        if n > 2 and not corrected[2].isalpha():
+        if n > 2 and (not corrected[2].isalpha() or corrected[2] in BANNED_CIVILIAN_LETTERS):
             fixed = pick_letter(2, corrected[2])
             if fixed != corrected[2]:
                 corrections_log.append(f"Vị trí 2: '{corrected[2]}' -> '{fixed}'")
                 corrected[2] = fixed
                 
         # Xác định vị trí bắt đầu dòng 2:
-        # Nếu n == 8 và vị trí 2 là chữ: ô tô vuông (Dòng 1: 3 ký tự, Dòng 2: 5 số)
-        is_car_square = (n == 8 and corrected[2].isalpha())
-        start_line2 = 3 if is_car_square else 4
+        # Quy chuẩn biển số 2 dòng VN (TT 24/2023/TT-BCA): dòng 2 BẮT BUỘC có 4 hoặc 5 chữ số!
+        # - n == 7: CHỈ hợp lệ với biển ô tô vuông 4 số (3 + 4, VD: 43A | 1234) -> start_line2 = 3
+        #   (KHÔNG có biển xe máy 4 + 3 = 7 ký tự; nếu line1_count == 4 mà n == 7 là thiếu chữ số dòng 2!)
+        # - n == 8 và line1_count == 4: biển xe máy 4 số (4 + 4, VD: 77-H9 | 0684) -> start_line2 = 4
+        # - n == 8 và line1_count != 4: biển ô tô vuông 5 số (3 + 5, VD: 50H | 576.62) -> start_line2 = 3
+        # - n == 9: biển xe máy 5 số (4 + 5, VD: 29-D2 | 399.99) -> start_line2 = 4
+        if n == 7:
+            is_car_square = True
+            start_line2 = 3
+        elif line1_count is not None and 3 <= line1_count <= 4:
+            is_car_square = (line1_count == 3 and n == 8 and corrected[2].isalpha())
+            start_line2 = line1_count
+        else:
+            is_car_square = (n == 8 and corrected[2].isalpha())
+            start_line2 = 3 if is_car_square else 4
+
+        # Với biển xe máy (dòng 1 có 4 ký tự: XX-Y# hoặc XX-YZ): vị trí 3 KHÔNG được chứa chữ cái cấm (I, J, O, Q, W)
+        if start_line2 == 4 and n > 3 and corrected[3] in BANNED_CIVILIAN_LETTERS:
+            fixed = pick_digit(3, corrected[3])
+            if fixed != corrected[3]:
+                corrections_log.append(f"Vị trí 3 (sê-ri dòng 1, loại chữ cấm): '{corrected[3]}' -> '{fixed}'")
+                corrected[3] = fixed
         
         # Dòng 2: các ký tự từ start_line2 trở đi phải là số
         for i in range(start_line2, n):
@@ -366,8 +390,32 @@ def correct_plate_string(
     else:
         province_name = VALID_PROVINCE_CODES[prov_code]
 
+    # CỔNG TIN CẬY 3: KIỂM ĐỊNH CẤU TRÚC NGHIÊM NGẶT (STRICT STRUCTURAL GATE)
+    # Sau khi hậu xử lý, mọi vị trí số bắt buộc PHẢI là chữ số, vị trí sê-ri PHẢI là chữ cái hợp lệ,
+    # và số chữ số phần đuôi phải nằm trong chuẩn 4–5 số (không chấp nhận biển 2 dòng thiếu chữ số kiểu 4+3)
+    tail_start = start_digits if layout == '1_line' else start_line2
+    tail_chars = corrected[tail_start:]
+    invalid_2line_4plus3 = (layout == '2_line' and n == 7 and line1_count == 4)
+    banned_at_pos3 = (tail_start == 4 and n > 3 and corrected[3] in BANNED_CIVILIAN_LETTERS)
+    struct_ok = (
+        len(corrected) >= 7
+        and not invalid_2line_4plus3
+        and not banned_at_pos3
+        and corrected[0].isdigit()
+        and corrected[1].isdigit()
+        and corrected[2].isalpha()
+        and corrected[2] not in BANNED_CIVILIAN_LETTERS
+        and 4 <= len(tail_chars) <= 5
+        and all(ch.isdigit() for ch in tail_chars)
+    )
+    if not struct_ok:
+        is_reliable = False
+        if confidence_status == 'RELIABLE':
+            confidence_status = 'UNRELIABLE_FORMAT'
+            corrections_log.append("Cảnh báo: Chuỗi sau hậu xử lý vẫn vi phạm cấu trúc chữ/số của biển số Việt Nam.")
+
     # Định dạng hiển thị chuẩn
-    formatted_str = format_plate_display(corrected, layout)
+    formatted_str = format_plate_display(corrected, layout, line1_count=line1_count)
     if not is_reliable:
         formatted_str = f"{formatted_str} (Cần kiểm tra lại)"
     
@@ -383,11 +431,18 @@ def correct_plate_string(
     }
 
 
-def format_plate_display(chars: List[str], layout: str) -> str:
+def format_plate_display(
+    chars: List[str],
+    layout: str,
+    line1_count: Optional[int] = None
+) -> str:
     """
     Tạo định dạng chuỗi hiển thị chuẩn theo phong cách biển số xe Việt Nam:
       - Biển 1 dòng: 30A-123.45 (nếu 8 ký tự) hoặc 29A-1234 (nếu 7 ký tự)
-      - Biển 2 dòng: 29-E1 / 123.45
+      - Biển 2 dòng:
+          + Ô tô vuông (3 + 5): 30G | 493.44
+          + Xe máy 4 số (4 + 4): 77-H9 | 0684
+          + Xe máy 5 số (4 + 5): 29-E1 | 123.45
     """
     s = "".join(chars)
     n = len(s)
@@ -406,11 +461,11 @@ def format_plate_display(chars: List[str], layout: str) -> str:
     else:
         # Biển 2 dòng
         # TH 1: Biển ô tô vuông (Dòng trên 3 ký tự: 43A, dòng dưới 5 số: 722.47)
-        if n == 8 and s[:2].isdigit() and s[2].isalpha():
+        if n == 8 and s[:2].isdigit() and s[2].isalpha() and line1_count != 4:
             line1 = s[:3]
             line2 = f"{s[3:6]}.{s[6:]}"
             return f"{line1} | {line2}"
-        # TH 2: Biển xe máy (Dòng trên 4 ký tự: 29-E1, dòng dưới 4-5 số: 123.45)
+        # TH 2: Biển xe máy (Dòng trên 4 ký tự: 77-H9 hoặc 29-E1, dòng dưới 4-5 số: 0684 hoặc 123.45)
         elif n >= 8:
             line1 = f"{s[:2]}-{s[2:4]}"
             num_part = s[4:]
@@ -420,5 +475,6 @@ def format_plate_display(chars: List[str], layout: str) -> str:
                 line2 = num_part
             return f"{line1} | {line2}"
         elif n == 7:
-            return f"{s[:2]}-{s[2:4]} | {s[4:]}"
+            # Biển ô tô vuông 4 số (3 + 4, VD: 43A | 1234)
+            return f"{s[:3]} | {s[3:]}"
         return s

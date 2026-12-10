@@ -84,10 +84,15 @@ st.markdown("""
 
 
 @st.cache_resource
-def load_pipeline(model_type: str, version: str = "v2.3"):
+def load_pipeline(model_type: str, version: str = "v2.5"):
     """Nạp pipeline và cache tài nguyên."""
-    weights_path = "models/plate_char_cnn.pth" if model_type == "pytorch" else "models/plate_char_numpy.npz"
-    if not os.path.exists(weights_path):
+    if model_type == "fast_ocr":
+        weights_path = None
+    elif model_type == "numpy":
+        weights_path = "models/plate_char_numpy.npz"
+    else:
+        weights_path = "models/plate_char_cnn.pth"
+    if weights_path and not os.path.exists(weights_path):
         weights_path = None
         
     yolo_weights = "models/best.pt" if os.path.exists("models/best.pt") else None
@@ -115,10 +120,15 @@ with st.sidebar:
     else:
         st.info("🟡 **Phát hiện:** Cổ điển NumPy (Sobel + Otsu)")
         
+    _model_labels = {
+        "hybrid": "⚡ Hybrid Cascade (Thuần NumPy + CCT-S-v1 — Khuyên dùng)",
+        "pytorch": "🚀 PyTorch CNN (CCL + CNN — Thuần học thuật)",
+        "numpy": "🧠 NumPy MLP (CCL + MLP — Thuần tự cài)",
+    }
     model_choice = st.radio(
-        "Bộ nhận diện ký tự (Classifier):",
-        options=["pytorch", "numpy"],
-        format_func=lambda x: "🚀 PyTorch CNN (Mặc định)" if x == "pytorch" else "🧠 NumPy MLP (Thuần tự cài)"
+        "Chế độ nhận diện ký tự (OCR):",
+        options=["hybrid", "pytorch", "numpy"],
+        format_func=lambda x: _model_labels[x]
     )
     
     st.markdown("---")
@@ -204,7 +214,7 @@ with tab_demo:
             # Nếu YOLO không phát hiện và ảnh là ảnh cận cảnh biển số (pre-cropped):
             if not results and (w <= 450 or h <= 260 or (1.2 <= w / max(h, 1) <= 6.5 and h <= 320)):
                 crop_res = pipeline.process_plate_crop(img_np)
-                if crop_res and len(crop_res.get('char_images', [])) > 0:
+                if crop_res and len(crop_res.get('raw_chars', [])) > 0:
                     crop_res['detection_box'] = [0, 0, w, h]
                     crop_res['crop'] = img_np
                     results = [crop_res]
@@ -238,38 +248,55 @@ with tab_demo:
                     if len(results) > 1:
                         st.markdown(f"**Biển số #{idx}:**")
                         
-                    # Hiển thị biển số
+                    conf_status = r.get("confidence_status", "RELIABLE")
+                    is_rel = r.get("is_reliable", True)
                     fmt_text = r.get("formatted_text", "")
                     layout = r.get("layout", "1_line")
-                    
-                    if layout == "2_line" and "|" in fmt_text:
-                        p1, p2 = [part.strip() for part in fmt_text.split("|")]
-                        st.markdown(f"""
-                        <div style="text-align: center; margin: 15px 0;">
-                            <div class="plate-badge-2line">
-                                <div>{p1}</div>
-                                <div>{p2}</div>
+                    q_info = r.get("quality_info", {})
+
+                    if conf_status == "LOW_QUALITY_CROP":
+                        st.warning(
+                            f"⚠️ **Không đủ chất lượng để nhận dạng** — hệ thống từ chối đoán ký tự để tránh sai lệch.\n\n"
+                            f"- **Lý do:** {q_info.get('reason', 'Vùng biển quá nhỏ hoặc quá mờ')}\n"
+                            f"- **Thông số vùng cắt:** `{q_info.get('size', (0, 0))[0]}×{q_info.get('size', (0, 0))[1]} px` | "
+                            f"Độ nét Laplacian: `{q_info.get('sharpness', 0.0):.1f}` | "
+                            f"Tương phản: `{q_info.get('contrast', 0.0):.1f}`"
+                        )
+                    else:
+                        # Hiển thị biển số
+                        if layout == "2_line" and "|" in fmt_text:
+                            p1, p2 = [part.strip() for part in fmt_text.split("|")]
+                            st.markdown(f"""
+                            <div style="text-align: center; margin: 15px 0;">
+                                <div class="plate-badge-2line">
+                                    <div>{p1}</div>
+                                    <div>{p2}</div>
+                                </div>
                             </div>
-                        </div>
-                        """, unsafe_allow_html=True)
-                    else:
-                        st.markdown(f"""
-                        <div style="text-align: center; margin: 15px 0;">
-                            <div class="plate-badge-1line">{fmt_text}</div>
-                        </div>
-                        """, unsafe_allow_html=True)
+                            """, unsafe_allow_html=True)
+                        else:
+                            st.markdown(f"""
+                            <div style="text-align: center; margin: 15px 0;">
+                                <div class="plate-badge-1line">{fmt_text}</div>
+                            </div>
+                            """, unsafe_allow_html=True)
+                            
+                        if is_rel:
+                            st.success(f"📍 **Khu vực quản lý:** {r.get('province', 'Không xác định')}")
+                        else:
+                            st.warning(f"⚠️ **Độ tin cậy:** Không chắc chắn | 📍 **Khu vực:** {r.get('province', 'Chưa xác định')}")
                         
-                    is_rel = r.get("is_reliable", True)
-                    if is_rel:
-                        st.success(f"📍 **Khu vực quản lý:** {r.get('province', 'Không xác định')}")
-                    else:
-                        st.warning(f"⚠️ **Độ tin cậy:** Không chắc chắn | 📍 **Khu vực:** {r.get('province', 'Chưa xác định')}")
-                    
-                    st.write(f"📝 **Chuỗi ký tự gốc (OCR):** `{r.get('raw_text', '')}`")
-                    st.write(f"📐 **Góc nghiêng ước lượng:** `{r.get('skew_angle', 0.0):.1f}°`")
+                        stage = r.get("ocr_stage", "tier1_ccl")
+                        if stage == "tier2_rescue":
+                            st.caption("🔄 **Luồng xử lý:** Tầng 1 (Thuần NumPy CCL+CNN) chưa đủ tin cậy → **Tầng 2 (CCT-S-v1)** đã hỗ trợ")
+                        elif model_choice == "hybrid" and stage == "tier1_ccl":
+                            st.caption("✅ **Luồng xử lý:** Xử lý hoàn toàn bằng **Tầng 1 (100% Thuần NumPy CCL + CNN)**")
+                        
+                        st.write(f"📝 **Chuỗi ký tự gốc (OCR):** `{r.get('raw_text', '')}`")
+                        st.write(f"📐 **Góc nghiêng ước lượng:** `{r.get('skew_angle', 0.0):.1f}°`")
                     
                     if r.get("corrections"):
-                        with st.expander("🛠️ Xem nhật ký Hậu xử lý theo luật"):
+                        with st.expander("🛠️ Xem nhật ký Hậu xử lý & Cổng kiểm định"):
                             for cor in r["corrections"]:
                                 st.write(f"- {cor}")
                                 
@@ -314,50 +341,106 @@ with tab_steps:
             eq = clahe(gray, clip_limit=2.0)
             st.image(eq, caption="1.3. Cân bằng thích nghi CLAHE (Triệt tiêu bóng lóa)", use_container_width=True, clamp=True)
             
-        st.markdown("---")
-        st.markdown("#### Bước 2: Nhị phân hóa thích nghi, Nắn thẳng & Tách viền khung (Border Clearance)")
-        c4, c5, c6 = st.columns(3)
-        with c4:
-            st.image(step_res['binary_plate'], caption="2.1. Nhị phân thích nghi & Tách viền nẹp inox", use_container_width=True, clamp=True)
-        with c5:
-            st.image(step_res['straight_plate'], caption=f"2.2. Biển số sau nắn thẳng (Góc lệch: {step_res['skew_angle']:.1f}°)", use_container_width=True)
-        with c6:
-            st.image(step_res['binary_plate'], caption="2.3. Nhị phân chuẩn hóa của biển thẳng", use_container_width=True, clamp=True)
-            
-        st.markdown("---")
-        st.markdown("#### Bước 3: Phân đoạn & Nhận dạng Xác suất (Connected Component Labeling & Probabilistic OCR)")
-        st.write(f"-> Phân loại bố cục biển: **{step_res['layout'].upper()}**")
-        st.write(f"-> Số lượng ký tự tách được: **{len(step_res['char_images'])} ký tự**")
-        
-        char_imgs = step_res['char_images']
-        raw_chars = step_res['raw_chars']
-        confs = step_res['confidences']
-        top_k_list = step_res.get('top_k_candidates', [])
-        
-        if char_imgs:
-            cols = st.columns(min(10, len(char_imgs)))
-            for i, c_img in enumerate(char_imgs):
-                col_idx = i % len(cols)
-                with cols[col_idx]:
-                    st.image(c_img, width=64, clamp=True)
-                    ch_pred = raw_chars[i] if i < len(raw_chars) else "?"
-                    cf = confs[i] if i < len(confs) else 0.0
-                    sub_cap = f"**{ch_pred}** ({cf*100:.0f}%)"
-                    if i < len(top_k_list) and len(top_k_list[i]) > 1:
-                        top2_ch, top2_p = top_k_list[i][1]
-                        sub_cap += f"<br><span style='font-size:11px;color:#6B7280;'>T2: {top2_ch} ({top2_p*100:.0f}%)</span>"
-                    st.markdown(f"<div style='text-align:center;'>{sub_cap}</div>", unsafe_allow_html=True)
-                    
-        st.markdown("---")
-        st.markdown("#### Bước 4: Hậu xử lý theo Quy chuẩn Biển số Việt Nam & Cổng tin cậy (TT 24/2023/TT-BCA)")
-        if step_res.get('is_reliable', True):
-            st.info(f"**Chuỗi trước khi sửa:** `{step_res['raw_text']}`  ➡️  **Chuỗi sau khi sửa:** `{step_res['corrected_text']}`  ➡️  **Hiển thị:** `{step_res['formatted_text']}`")
+        if step_res.get('confidence_status') == 'LOW_QUALITY_CROP':
+            q_info = step_res.get('quality_info', {})
+            st.warning(
+                f"🛑 **Cổng chất lượng đầu vào đã dừng pipeline ngay sau Bước 1** để tránh nhận dạng đoán bừa.\n\n"
+                f"- **Nguyên nhân:** {q_info.get('reason', 'Vùng biển quá nhỏ hoặc mờ')}\n"
+                f"- **Thông số:** `{q_info.get('size', (0, 0))[0]}×{q_info.get('size', (0, 0))[1]} px` | "
+                f"Độ nét Laplacian: `{q_info.get('sharpness', 0.0):.1f}` | Tương phản: `{q_info.get('contrast', 0.0):.1f}`"
+            )
+        elif step_res.get('ocr_mode') in ('segmentation_free', 'hybrid_tier2'):
+            if step_res.get('ocr_mode') == 'hybrid_tier2':
+                t1_sum = step_res.get('tier1_summary', {})
+                st.markdown("---")
+                st.markdown("#### Bước 2: Ảnh nhị phân Tầng 1 — Lý do kích hoạt Tầng 2")
+                c4, c5, c6 = st.columns(3)
+                with c4:
+                    st.image(step_res['binary_plate'], caption="2.1. Nhị phân Tầng 1 (dễ đứt/dính nét trên ảnh khó)", use_container_width=True, clamp=True)
+                with c5:
+                    st.image(step_res['straight_plate'], caption=f"2.2. Biển sau nắn thẳng Tầng 1 (Góc: {step_res['skew_angle']:.1f}°)", use_container_width=True)
+                with c6:
+                    st.warning(
+                        f"🔄 **Cổng Hybrid đã chuyển tầng**\n\n"
+                        f"- Tầng 1 (CCL+CNN): `{t1_sum.get('raw_text', '') or '(trống)'}`\n"
+                        f"- Tin cậy TB: `{t1_sum.get('mean_conf', 0)*100:.1f}%` | Thấp nhất: `{t1_sum.get('min_conf', 0)*100:.1f}%`\n"
+                        f"➡️ Kích hoạt Tầng 2 đọc trực tiếp trên ảnh gốc."
+                    )
+            st.markdown("---")
+            st.markdown("#### Bước 3: Hỗ trợ bằng Segmentation-Free OCR (CCT-S-v1 ONNX )")
+            st.info(
+                "⚡ **Tầng 2 (`cct-s-v1-global-model`)** đọc trực tiếp trên dải mức xám/màu gốc của biển số "
+                "mà không cần nhị phân hóa hay CCL, khắc phục lỗi đứt nét (`K → L`, `0 → ||`) và dính chữ (`DH1`)."
+            )
+            st.write(f"-> Phân loại bố cục biển: **{step_res['layout'].upper()}** | Số ký tự đọc được: **{len(step_res['raw_chars'])} ký tự**")
+            raw_chars = step_res.get('raw_chars', [])
+            confs = step_res.get('confidences', [])
+            if raw_chars:
+                cols = st.columns(min(10, len(raw_chars)))
+                for i, (ch_pred, cf) in enumerate(zip(raw_chars, confs)):
+                    with cols[i % len(cols)]:
+                        st.markdown(
+                            f"<div style='text-align:center; padding:10px 6px; border:2px solid #2563EB; "
+                            f"border-radius:8px; background:#EFF6FF;'>"
+                            f"<div style='font-size:26px; font-weight:800; color:#1E3A8A;'>{ch_pred}</div>"
+                            f"<div style='font-size:12px; color:#374151;'>{cf*100:.1f}%</div></div>",
+                            unsafe_allow_html=True
+                        )
+            st.markdown("---")
+            st.markdown("#### Bước 4: Hậu xử lý theo Quy chuẩn Biển số Việt Nam & Cổng tin cậy (TT 24/2023/TT-BCA)")
+            if step_res.get('is_reliable', True):
+                st.info(f"**Chuỗi trước khi sửa:** `{step_res['raw_text']}`  ➡️  **Chuỗi sau khi sửa:** `{step_res['corrected_text']}`  ➡️  **Hiển thị:** `{step_res['formatted_text']}`")
+            else:
+                st.warning(f"⚠️ **Cổng tin cậy kích hoạt:** `{step_res['raw_text']}`  ➡️  **Trạng thái:** `{step_res.get('province', 'Không chắc chắn')}`  ➡️  **Hiển thị:** `{step_res['formatted_text']}`")
+            if step_res.get('corrections'):
+                with st.expander("📝 Nhật ký Hậu xử lý & Cổng tin cậy", expanded=True):
+                    for corr in step_res['corrections']:
+                        st.write(f"- {corr}")
         else:
-            st.warning(f"⚠️ **Cổng tin cậy kích hoạt:** `{step_res['raw_text']}`  ➡️  **Trạng thái:** `{step_res.get('province', 'Không chắc chắn')}`  ➡️  **Hiển thị:** `{step_res['formatted_text']}`")
-        if step_res.get('corrections'):
-            with st.expander("📝 Nhật ký Hậu xử lý & Cổng tin cậy", expanded=True):
-                for corr in step_res['corrections']:
-                    st.write(f"- {corr}")
+            st.markdown("---")
+            st.markdown("#### Bước 2: Nhị phân hóa thích nghi, Nắn thẳng & Tách viền khung (Border Clearance)")
+            c4, c5, c6 = st.columns(3)
+            with c4:
+                st.image(step_res['binary_plate'], caption="2.1. Nhị phân thích nghi & Tách viền nẹp inox", use_container_width=True, clamp=True)
+            with c5:
+                st.image(step_res['straight_plate'], caption=f"2.2. Biển số sau nắn thẳng (Góc lệch: {step_res['skew_angle']:.1f}°)", use_container_width=True)
+            with c6:
+                st.image(step_res['binary_plate'], caption="2.3. Nhị phân chuẩn hóa của biển thẳng", use_container_width=True, clamp=True)
+                
+            st.markdown("---")
+            st.markdown("#### Bước 3: Phân đoạn & Nhận dạng Xác suất (Connected Component Labeling & Probabilistic OCR)")
+            st.write(f"-> Phân loại bố cục biển: **{step_res['layout'].upper()}**")
+            st.write(f"-> Số lượng ký tự tách được: **{len(step_res['char_images'])} ký tự**")
+            
+            char_imgs = step_res['char_images']
+            raw_chars = step_res['raw_chars']
+            confs = step_res['confidences']
+            top_k_list = step_res.get('top_k_candidates', [])
+            
+            if char_imgs:
+                cols = st.columns(min(10, len(char_imgs)))
+                for i, c_img in enumerate(char_imgs):
+                    col_idx = i % len(cols)
+                    with cols[col_idx]:
+                        st.image(c_img, width=64, clamp=True)
+                        ch_pred = raw_chars[i] if i < len(raw_chars) else "?"
+                        cf = confs[i] if i < len(confs) else 0.0
+                        sub_cap = f"**{ch_pred}** ({cf*100:.0f}%)"
+                        if i < len(top_k_list) and len(top_k_list[i]) > 1:
+                            top2_ch, top2_p = top_k_list[i][1]
+                            sub_cap += f"<br><span style='font-size:11px;color:#6B7280;'>T2: {top2_ch} ({top2_p*100:.0f}%)</span>"
+                        st.markdown(f"<div style='text-align:center;'>{sub_cap}</div>", unsafe_allow_html=True)
+                        
+            st.markdown("---")
+            st.markdown("#### Bước 4: Hậu xử lý theo Quy chuẩn Biển số Việt Nam & Cổng tin cậy (TT 24/2023/TT-BCA)")
+            if step_res.get('is_reliable', True):
+                st.info(f"**Chuỗi trước khi sửa:** `{step_res['raw_text']}`  ➡️  **Chuỗi sau khi sửa:** `{step_res['corrected_text']}`  ➡️  **Hiển thị:** `{step_res['formatted_text']}`")
+            else:
+                st.warning(f"⚠️ **Cổng tin cậy kích hoạt:** `{step_res['raw_text']}`  ➡️  **Trạng thái:** `{step_res.get('province', 'Không chắc chắn')}`  ➡️  **Hiển thị:** `{step_res['formatted_text']}`")
+            if step_res.get('corrections'):
+                with st.expander("📝 Nhật ký Hậu xử lý & Cổng tin cậy", expanded=True):
+                    for corr in step_res['corrections']:
+                        st.write(f"- {corr}")
 
 
 # =====================================================================

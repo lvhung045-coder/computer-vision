@@ -92,16 +92,16 @@ def estimate_skew_angle_projection(
             best_rot = rot_a
             
     # Tiêu chuẩn chống xoay sai (Anti-False Rotation Thresholding):
-    # Giới hạn góc tối đa theo tỷ lệ khung hình (AR) — biển càng rộng càng ít nghiêng
-    if ar >= 2.5:
-        max_allowed_angle = 5.0   # biển 1 dòng rất rộng: giới hạn ±5°
-    elif ar >= 1.85:
-        max_allowed_angle = 8.0   # biển 1 dòng thông thường: giới hạn ±8°
+    # - Biển 1 dòng: cho phép tối đa ±15° (đủ xử lý góc chụp 3/4 thực tế như 6°–14°,
+    #   đồng thời giữ ngưỡng cải thiện phương sai 1.25 và cơ chế dual-path ở pipeline để chống xoay nhầm)
+    # - Biển 2 dòng: cho phép ±26°
+    if ar >= 1.85:
+        max_allowed_angle = 15.0
+        min_ratio = 1.25
     else:
-        max_allowed_angle = 26.0  # biển 2 dòng: cho phép ±26° (hỗ trợ góc chụp 3/4 thực tế)
+        max_allowed_angle = 26.0
+        min_ratio = 1.30
 
-    # Yêu cầu cải thiện phương sai đủ lớn (tăng ngưỡng để tránh góc giả)
-    min_ratio = 1.30 if ar < 1.85 else 1.20
     if (best_variance / max(var_zero, 1.0) < min_ratio) or abs(best_rot) < 1.0 or abs(best_rot) > max_allowed_angle:
         best_rot = 0.0
 

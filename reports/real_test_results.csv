@@ -1,21 +1,161 @@
-﻿filename,gt,pred,detected,correct,levenshtein,char_acc,latency_ms
-32116513-1881194325233755-5124-2345-1845-1525941645_jpg.rf.e491b9aaf6c68a6a1fb98b13926913b8.jpg,29388878,29C88878,1,0,1,0.875,635.5
-56673162_2368054453423857_6772261435415199744_o-1024x683_jpg.rf.b1ac6d3015b3c22ed703a486c585b034.jpg,968,29B16081,1,0,5,0.0,220.3
-Mazda-bien-dep_1_webp.rf.11917c91dad60cfa7e1fb96b7d3eb6f9.jpg,3666666,30F66666,1,0,2,0.7142857142857143,630.9
-Screenshot-2024-03-10-173510_png.rf.45f637e1b15571f7d129b58dd7c4c242.jpg,6166,93A16661,1,0,5,0.0,496.7
-Screenshot-2024-03-10-173532_png.rf.f2e53f615defe9352bc54238f9de4fee.jpg,6166,93A16661,1,0,5,0.0,545.7
-Screenshot-2024-03-10-173600_png.rf.07371878fc8c42f4f29c778c12515eb8.jpg,55687,51F05807,1,0,5,0.0,664.1
-Screenshot-2024-03-10-173608_png.rf.aa83d23e66d3c602d7ef4c80da2f4bc5.jpg,563751,51A05637,1,0,6,0.0,417.4
-Screenshot-2024-03-13-221932_png.rf.d6e067d076f65e08deb7077a1d46560d.jpg,295789,29H56789,1,0,2,0.6666666666666666,392.2
-Screenshot-2024-03-13-221952_png.rf.cf0af05ecb967c47826a8b6773156727.jpg,745678,37C45678,1,0,2,0.6666666666666666,406.3
-Screenshot-2024-03-13-222000_png.rf.0c25d5927e67553b0d881e6cb0b14546.jpg,29583,29C45083,1,0,3,0.4,263.6
-Screenshot-2024-03-13-222113_png.rf.b119c42d9068e6f22c81e2a0b2cfef5a.jpg,398888,30F99888,1,0,3,0.5,297.9
-Screenshot-2024-03-13-222158_png.rf.04f418119d51706c1c9d85601e95b446.jpg,431,92I00031,1,0,6,0.0,306.3
-biensodep_4_webp.rf.de7fcf0319f50513d9e2e210b7b51624.jpg,33333,30F33333,1,0,3,0.4,443.1
-cho-thue-xe-ford-transit_2_orig_jpg.rf.5ed05969146c050a824773bc64e3c905.jpg,2,29B08154,1,0,7,0.0,297.9
-co-tien-muon-so-huu-bien-so-dep-nhung-phai-mua-chui-can-co-luat-de-cong-bang-hon-danvietvn-1-16509250441421105141909_webp.rf.0b17611e3d081201a242f7229bd8a482.jpg,355555,30G55555,1,0,2,0.6666666666666666,377.1
-dich-vu-doi-bien-so-xe-27-04-2021_webp.rf.0a7bdd45eaa69ed773073e966d66490e.jpg,22222,30F22222,1,0,3,0.4,334.1
-f-3-e1477127131298_jpg.rf.2492a1b354e0889df53dd1d6ed002477.jpg,6,61A32059,1,0,7,0.0,227.7
-limousine-ha-noi-di-nam-dinh-megatravel-vn-1_jpg.rf.18071029c6f529a1bfd8eb535b9a6966.jpg,9,29B16081,1,0,7,0.0,193.9
-otobiensaigonnguquy92-1634837453_jpg.rf.157ceff6fee3496640ed4b97237bdaa5.jpg,5199999,51H99999,1,0,1,0.8571428571428571,338.2
-taxi-san-bay-tho-xuan-1-datxegiare-900x1200_jpg.rf.ccf8d8a9fceb88f81d0d39c82400cfaf.jpg,363722,36A63722,1,0,2,0.6666666666666666,564.4
+﻿filename,n_gt,n_pred,tp,best_formatted,best_reliable,best_status,latency_ms
+-annguyen3528_100_jpg.rf.38d59af0b8f7106261a380cab72eef8f.jpg,1,1,0,51G | 386.35,1,RELIABLE,283.9
+-annguyen3528_110_jpg.rf.25f2112faeca2f06880a6a0e77a29883.jpg,0,0,0,,0,NO_PLATE,54.6
+-annguyen3528_1117_jpg.rf.49e5eaa77acfacd7196447a9504220da.jpg,1,1,1,55-Y7 | 2252,1,RELIABLE,313.9
+-annguyen3528_1299_jpg.rf.58020cd12d81d7e52bf53454ee38c6af.jpg,1,2,1,50H | 576.82,1,RELIABLE,264.0
+-annguyen3528_1564_jpg.rf.92a0b319d8098f539bfb5c1c436acbdd.jpg,1,1,1,50E | 106.67,1,RELIABLE,259.5
+-annguyen3528_158_jpg.rf.151ec9ee29c36ab7b377e99a382272c7.jpg,0,0,0,,0,NO_PLATE,58.0
+-annguyen3528_1898_jpg.rf.2bd12e9e05e00910ce54576b0fd7eee9.jpg,1,1,1,70A | 247.94,1,RELIABLE,199.4
+-annguyen3528_2005_jpg.rf.9ca615579d53f4b064d6d610f170665b.jpg,1,1,0,50H-588.17,1,RELIABLE,245.5
+-annguyen3528_2025_jpg.rf.fddcc2c058f5088936175260be1a11d6.jpg,1,1,1,51K | 242.12,1,RELIABLE,798.5
+-annguyen3528_2043_jpg.rf.6ee16a5be37518d5c27a5df6673c8066.jpg,1,1,1,71A | 196.73,1,RELIABLE,236.5
+-annguyen3528_2120_jpg.rf.a72d2fe10006740e80d0efff1e154311.jpg,1,1,1,48F | 000.49,1,RELIABLE,267.5
+-annguyen3528_2180_jpg.rf.5b739c7e00a7cc853b48c055e3c1ec3b.jpg,1,1,1,59-P1 | 410.19,1,RELIABLE,588.5
+-annguyen3528_2205_jpg.rf.ff8dcdac5519807cdb246635121d8e44.jpg,1,1,1,77-H9 | 0684,1,RELIABLE,460.6
+-annguyen3528_2206_jpg.rf.d1e367d76c3ee675003a04d8b025c9fc.jpg,3,3,3,77H | 906.84,1,RELIABLE,645.2
+-annguyen3528_2211_jpg.rf.b881776c93fbacbee763c17b5a685372.jpg,1,1,1,77-H9 | 0684,1,RELIABLE,485.9
+-annguyen3528_2214_jpg.rf.c384a554cf9fa1bda69d495f2ec6bf3a.jpg,1,1,1,77-H9 | 0684,1,RELIABLE,816.0
+-annguyen3528_2247_jpg.rf.c5aaf220e6cbcec370979a96debb80cd.jpg,2,2,2,49-A1 | 065.48,1,RELIABLE,370.6
+-annguyen3528_2257_jpg.rf.4cc27b03e7f30111d12f0f08b3bef6ac.jpg,1,1,1,67E | 005.72,1,RELIABLE,248.2
+-annguyen3528_2259_jpg.rf.0876ea9bad2713bf3aa35264f54657e0.jpg,1,1,1,49-N1 | 065.48,1,RELIABLE,449.0
+-annguyen3528_2262_jpg.rf.ef4cf34af64ee369eb948d65f39ea3ba.jpg,1,1,1,49-N1 | 065.48,1,RELIABLE,425.4
+-annguyen3528_2275_jpg.rf.0c4b79ac140a2d8e700224b311e150bc.jpg,1,1,1,50E | 111.92,1,RELIABLE,292.2
+-annguyen3528_2278_jpg.rf.2c8429a8d655fe6ab5fe6b2ea5466d11.jpg,1,1,0,51K | 630.90,1,RELIABLE,279.7
+-annguyen3528_2284_jpg.rf.1e26fa4202f60b417aaaca81babf62cd.jpg,1,1,1,49-A1 | 065.48,1,RELIABLE,199.1
+-annguyen3528_2403_jpg.rf.ae9b7e5b2cb9a63ceb0ee28af28d4088.jpg,1,1,0,78R | 1285,1,RELIABLE,308.4
+-annguyen3528_2444_jpg.rf.5fd67672577b0acbca7d82de99522018.jpg,1,1,0,60K | 280.01,1,RELIABLE,238.7
+-annguyen3528_2454_jpg.rf.07ce6f10a8ed69b68b672468908349ea.jpg,2,2,2,72-E1 | 522.68,1,RELIABLE,583.7
+-annguyen3528_2462_jpg.rf.3290b50c338e55dfe5174f6aeb69b2cc.jpg,1,1,1,72-X2 | 3629,1,RELIABLE,420.2
+-annguyen3528_2467_jpg.rf.55ae256d613b4c2beff83e0ca9392bb7.jpg,1,1,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,59.1
+-annguyen3528_2625_jpg.rf.0588c785709077ed9686fdc70a1adc5d.jpg,1,1,1,72H | 060.94,1,RELIABLE,270.1
+-annguyen3528_2643_jpg.rf.a0b7c8a02cc1da8cd744386115919005.jpg,1,1,1,72A | 563.75,1,RELIABLE,245.7
+-annguyen3528_2658_jpg.rf.9ff1e27ee607247b2acca9ab3fd5d29e.jpg,1,1,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,76.0
+-annguyen3528_2678_jpg.rf.328841c5a92a874748b099f1a26547a2.jpg,1,1,1,72-L6 | 2981,1,RELIABLE,211.9
+-annguyen3528_2698_jpg.rf.88423ac532a34321c7290f1219799093.jpg,1,2,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,71.9
+-annguyen3528_2704_jpg.rf.00944b7377db52d4efd42ff761a02429.jpg,1,1,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,61.5
+-annguyen3528_2723_jpg.rf.8175f78312b0c208ddd94a6a4e88fc4e.jpg,1,1,1,74-A8 | 1320,1,RELIABLE,265.8
+-annguyen3528_276_jpg.rf.15ddbcae3650a1c6f8a227936375ee39.jpg,1,1,1,51F | 061.82,1,RELIABLE,190.9
+-annguyen3528_2781_jpg.rf.a892a01c443ad97661a04fb9bf535bfb.jpg,1,1,1,72A | 755.68,1,RELIABLE,238.7
+-annguyen3528_2790_jpg.rf.4ed4a4c8da3c7b1182faed521bb89103.jpg,1,1,1,72-A5 | 4674,1,RELIABLE,188.5
+-annguyen3528_2814_jpg.rf.0efa9b95a7c32501365a88a6255fe376.jpg,1,1,1,72E | 003.98,1,RELIABLE,275.1
+-annguyen3528_2819_jpg.rf.6ba7381d86a261a5945c04ea1ac5a263.jpg,1,1,1,51K | 235.56,1,RELIABLE,220.5
+-annguyen3528_2825_jpg.rf.22fc4d2b4d61afa5e9b97276ed9f7c40.jpg,1,1,1,60A | 953.77,1,RELIABLE,282.1
+-annguyen3528_2851_jpg.rf.f0c9b95dd87946d36b81131cb3d7236a.jpg,1,1,1,68Z | 0600 (Cần kiểm tra lại),0,UNRELIABLE_MUTATIONS,262.2
+-annguyen3528_2853_jpg.rf.4cb6948b5bfa634f96b2a0ac3b417593.jpg,1,1,1,60-C5 | 2872,1,RELIABLE,283.1
+-annguyen3528_2863_jpg.rf.73f70b2bc875d32682b59f65107d86fa.jpg,1,1,1,64A | 0997,1,RELIABLE,201.7
+-annguyen3528_29_jpg.rf.cab823b1907632a2a4e24e530c1b023a.jpg,1,1,1,51D | 579.27,1,RELIABLE,206.7
+-annguyen3528_3002_jpg.rf.440966f047973380b1f59039326bea1a.jpg,1,1,1,61-A5 | 1999,1,RELIABLE,208.5
+-annguyen3528_3026_jpg.rf.7c3709755f2c5100565bcca4a54729fd.jpg,1,1,1,60K | 395.23,1,RELIABLE,297.5
+-annguyen3528_3075_jpg.rf.01e790f607c25c496f5a77059e11b001.jpg,1,2,1,81-AV | 025.99,1,RELIABLE,180.4
+-annguyen3528_3152_jpg.rf.ad8ab3996db54c3c620de06b9b151fd7.jpg,2,2,2,50E | 009.04,1,RELIABLE,449.7
+-annguyen3528_3201_jpg.rf.8f721dd476b2d2220bdbf552a847d92b.jpg,1,1,1,50F | 405.96,1,RELIABLE,168.9
+-annguyen3528_3212_jpg.rf.b33a45e6d379cf2314a939c731adf936.jpg,1,1,1,61-S2 | 8818,1,RELIABLE,281.8
+-annguyen3528_3221_jpg.rf.a6a66f80490c863e5ba839116be379c4.jpg,2,2,2,51G | 757.41,1,RELIABLE,315.4
+-annguyen3528_3222_jpg.rf.53d373eac42bdcc7aebfbbc18a3c3d67.jpg,1,1,1,51-G7 | 5741,1,RELIABLE,1119.5
+-annguyen3528_3224_jpg.rf.e58386e88a3be86eddf100844e07c419.jpg,1,1,1,31A | 307.78,1,RELIABLE,221.4
+-annguyen3528_3256_jpg.rf.920bba5214fd4070014776c7b35708f4.jpg,2,2,2,51-G5 | 0938,1,RELIABLE,310.0
+-annguyen3528_3259_jpg.rf.28d63d783aa1007bd16e774934d553f0.jpg,2,2,2,51-G4 | 9705,1,RELIABLE,353.1
+-annguyen3528_3273_jpg.rf.fea6c720c6e12e0093cba223bb2e0002.jpg,1,1,1,78-G1 | 407.85,1,RELIABLE,518.5
+-annguyen3528_3282_jpg.rf.84202b800a73640b795ebac3f949618e.jpg,2,2,2,29M | 068.83,1,RELIABLE,451.1
+-annguyen3528_3302_jpg.rf.423d5b048b7c823e62284292d4f295d2.jpg,1,1,1,59-P1 | 696.67,1,RELIABLE,287.0
+-annguyen3528_3309_jpg.rf.980a6c60fbe7c58a8e948edb7e01f07b.jpg,2,2,2,16-B1 | 171.04,1,RELIABLE,335.1
+-annguyen3528_330_jpg.rf.cc66847b3a4315b5e6ca37fc1f344a9c.jpg,2,2,2,51G | 081.56,1,RELIABLE,246.9
+-annguyen3528_3324_jpg.rf.9249fc30c67c6663a5ec5fb8ca7a072c.jpg,1,1,1,34-D1 | 177.59,1,RELIABLE,506.3
+-annguyen3528_3326_jpg.rf.7f77f47571220cc7e6a1175ef7f6b6bc.jpg,1,1,0,4 (Không chắc chắn),0,UNRELIABLE_LENGTH,638.5
+-annguyen3528_3376_jpg.rf.ae1a2552ef85ec679cef6f5a167e5a36.jpg,1,1,1,51-G2 | 6732,1,RELIABLE,300.6
+-annguyen3528_3381_jpg.rf.5aae2815edfb9a78d0c54cfc3ce2b275.jpg,1,1,1,66-A1 | 0701,1,RELIABLE,207.9
+-annguyen3528_3410_jpg.rf.6fead3d024d090a49c5f85672c87ec61.jpg,1,1,1,66E | 009.58,1,RELIABLE,350.6
+-annguyen3528_3445_jpg.rf.0c8e41eea3d3611cc624c895db1577c3.jpg,1,1,1,4CL41 (Không chắc chắn),0,UNRELIABLE_LENGTH,390.0
+-annguyen3528_3446_jpg.rf.cba9a4d65453c93318e701cbf1841cc2.jpg,1,1,0,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,59.4
+-annguyen3528_3505_jpg.rf.263d135b88ba5e9cf97b7d2a2d5f2cdc.jpg,2,2,2,51G-730.13,1,RELIABLE,490.1
+-annguyen3528_356_jpg.rf.a82a534a8a36fa796d9295abf6aece13.jpg,1,1,1,50H | 455.46,1,RELIABLE,375.1
+-annguyen3528_3583_jpg.rf.9111b8824a7714f958a4fa2d5669457d.jpg,1,2,1,61-A8 | 2781,1,RELIABLE,411.9
+-annguyen3528_360_jpg.rf.5bfc361d45a5ae53b12f49dba922db1d.jpg,1,1,1,50H | 455.46,1,RELIABLE,574.6
+-annguyen3528_3646_jpg.rf.6aafb49272eca4f0205e36e2fd099e2c.jpg,2,2,2,77-E1 | 267.73,1,RELIABLE,426.8
+-annguyen3528_3703_jpg.rf.e364d3b35683da868e9552d7e8351a74.jpg,1,1,1,47A-203.54,1,RELIABLE,370.1
+-annguyen3528_3856_jpg.rf.553adcb7ec2ca7339c82279a1142888c.jpg,1,1,1,47A | 377.31,1,RELIABLE,151.0
+-annguyen3528_3858_jpg.rf.8d9686ee4af866c487122769bed47296.jpg,1,1,0,47-A3 | 7731,1,RELIABLE,158.3
+-annguyen3528_3885_jpg.rf.22b267441a7fee4ad8056bb886ce056a.jpg,1,1,1,47A | 535.26,1,RELIABLE,174.3
+-annguyen3528_3930_jpg.rf.16aa032ce48580758bc4338e89cb3138.jpg,2,2,2,47A | 462.01,1,RELIABLE,275.1
+-annguyen3528_3933_jpg.rf.935f76f5b851f4999fc0710deee0cf32.jpg,2,2,2,47A | 462.01,1,RELIABLE,359.5
+-annguyen3528_40_jpg.rf.19a71edbf42c6f5d72e68240e0097c24.jpg,2,1,1,79H | 0346,1,RELIABLE,209.4
+-annguyen3528_4243_jpg.rf.ca1acf83d52b93e0116bbac5a9230104.jpg,1,1,1,47C-149.57,1,RELIABLE,426.4
+-annguyen3528_4256_jpg.rf.93baa8688c5c3925b1f40f6bddd366d9.jpg,1,1,1,47C-301.03,1,RELIABLE,408.5
+-annguyen3528_4257_jpg.rf.0691d513ddfcbb71622bcc20afe0f757.jpg,1,1,1,47C-301.03,1,RELIABLE,331.5
+-annguyen3528_4261_jpg.rf.7950cefbeeca7bc11af0899a5925e8bb.jpg,1,1,1,48-A1 | 3381,1,RELIABLE,345.5
+-annguyen3528_4267_jpg.rf.543738088071a369efc65555bc1b4c99.jpg,1,1,1,41-D1 | 188.00,1,RELIABLE,214.2
+-annguyen3528_4478_jpg.rf.194440feb36bb00a2e10b731ed580fcd.jpg,1,2,1,77A | 148.95,1,RELIABLE,205.5
+-annguyen3528_4486_jpg.rf.469b31f8c288d26d2f93fbd7598c44be.jpg,2,2,2,71A | 148.95,1,RELIABLE,601.2
+-annguyen3528_4501_jpg.rf.fd858f64e6426dcbeafdc0ec8d096913.jpg,1,1,0,77-T5 | 1989,1,RELIABLE,225.7
+-annguyen3528_4515_jpg.rf.e50cd85f68a832dd696db5c70232d63b.jpg,1,1,1,77B | 016.69,1,RELIABLE,219.8
+-annguyen3528_4526_jpg.rf.7b270f08ac60a7a5135ee69083f3d2a8.jpg,1,1,1,77B | 016.69,1,RELIABLE,267.1
+-annguyen3528_4550_jpg.rf.d8c9292dd6c9bf25f6fdc2b02e854f54.jpg,1,1,1,77B | 016.69,1,RELIABLE,352.3
+-annguyen3528_4560_jpg.rf.172d1fca3f533ae380a87bb750d8f27e.jpg,1,1,1,77B | 016.69,1,RELIABLE,185.3
+-annguyen3528_4567_jpg.rf.d05fe47b2c0ca4bef246bcca0e363ee7.jpg,1,1,1,77B | 016.69,1,RELIABLE,218.3
+-annguyen3528_4576_jpg.rf.03d597212aad90433cc86ca8e524668c.jpg,1,1,1,77B | 016.69,1,RELIABLE,213.8
+-annguyen3528_4581_jpg.rf.4024e1475b459d718693f5fd534353ba.jpg,1,1,1,77B | 016.69,1,RELIABLE,228.6
+-annguyen3528_4586_jpg.rf.c25a01a511de93a1d1cf2a447b6a4860.jpg,1,1,1,77B | 016.69,1,RELIABLE,207.0
+-annguyen3528_4590_jpg.rf.7796861952ca4f9ca638378bf880bd18.jpg,1,1,0,77-L1 | 915.93,1,RELIABLE,259.4
+-annguyen3528_4594_jpg.rf.fba4b06d54966b9cc316ef0beaff678f.jpg,1,1,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,68.4
+-annguyen3528_45_jpg.rf.ed2a2b5713dcba515fcd555d5dfae1ba.jpg,1,1,0,93-A2 | 1736,1,RELIABLE,198.2
+-annguyen3528_4671_jpg.rf.2bc786f1693713b221af7882a6e5b713.jpg,1,0,0,,0,NO_PLATE,61.8
+-annguyen3528_4735_jpg.rf.c2eda45b0b409e8ed7182436f2b65155.jpg,1,1,0,77C | 167.02,1,RELIABLE,217.8
+-annguyen3528_4834_jpg.rf.aad83eff9f1c033521380146343aa197.jpg,1,1,1,77C | 733.49,1,RELIABLE,162.3
+-annguyen3528_4838_jpg.rf.d91f700af6209b3eb326ef3ca57930a3.jpg,1,1,1,77A | 283.38,1,RELIABLE,263.7
+-annguyen3528_4863_jpg.rf.03e8f1d77b90de462fbab9832d8fc232.jpg,1,1,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,70.2
+-annguyen3528_4866_jpg.rf.fd93443c9ed6f924830c6f9e7b991ffb.jpg,1,3,1,77-G1 | 467.56,1,RELIABLE,194.4
+-annguyen3528_4934_jpg.rf.791b813655e237559186bea78e69941a.jpg,1,1,1,72E | 521.50,1,RELIABLE,234.4
+-annguyen3528_4984_jpg.rf.6311e2c57e60be8f036319946818c887.jpg,1,1,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,74.4
+-annguyen3528_4986_jpg.rf.575790928080401d523f13e382fc86fe.jpg,1,2,1,76B | 002.71,1,RELIABLE,234.1
+-annguyen3528_4988_jpg.rf.fb63e40c949dc26b36fcdcebd87a4d74.jpg,1,1,1,4IM41 (Không chắc chắn),0,UNRELIABLE_LENGTH,380.7
+-annguyen3528_5003_jpg.rf.a9c5b176d58e637474d728f1d4c3e230.jpg,1,1,1,76A | 696.71,1,RELIABLE,258.4
+-annguyen3528_5153_jpg.rf.fd065a87de6df026b34913ea25ab5a3c.jpg,1,1,1,92E | 006.73,1,RELIABLE,277.3
+-annguyen3528_5154_jpg.rf.03a81176e0a1d087b808ac8f2397be2e.jpg,1,1,1,43A-206.44,1,RELIABLE,292.1
+-annguyen3528_5163_jpg.rf.3b9abad0e3563dbeddeec458fbdb2ce4.jpg,1,1,1,60C | 010.54,1,RELIABLE,211.9
+-annguyen3528_5200_jpg.rf.7f2a34f648f9fb1b975dc1508de83f4e.jpg,1,1,1,43-A2 | 5839,1,RELIABLE,172.4
+-annguyen3528_5278_jpg.rf.fe319ae356c41dca81db0f7ab35b4c1c.jpg,1,0,0,,0,NO_PLATE,70.7
+-annguyen3528_5298_jpg.rf.50b4604abe04afe10f4267cfa6c46016.jpg,1,1,1,00E | 0000 (Cần kiểm tra lại),0,UNRELIABLE_MUTATIONS,319.3
+-annguyen3528_5455_jpg.rf.1ad7a65dee94dec441da490c2fc129e7.jpg,1,1,1,43-A1 | 9509,1,RELIABLE,233.8
+-annguyen3528_5522_jpg.rf.f81f6e606257d45c45311f3bd9567510.jpg,3,3,3,43-X2 | 008.71,1,RELIABLE,380.7
+-annguyen3528_5533_jpg.rf.16ccf5d19e49241f5842937f6aca4208.jpg,1,1,1,13-A5 | 9065 (Cần kiểm tra lại),0,UNRELIABLE_PROVINCE,297.1
+-annguyen3528_5583_jpg.rf.a306555df52ce48e2329f0748bab2314.jpg,1,1,1,71F (Không chắc chắn),0,UNRELIABLE_LENGTH,575.3
+-annguyen3528_5644_jpg.rf.615faba037ecba02aba2ba4a998bdc87.jpg,1,1,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,72.2
+-annguyen3528_5667_jpg.rf.f2c6246ae2dd217f4930490405b40736.jpg,2,1,1,60-B5 | 257.57,1,RELIABLE,217.0
+-annguyen3528_5688_jpg.rf.91511368a99bf576f4408975f71d299e.jpg,1,2,1,90D | 0660,1,RELIABLE,331.4
+-annguyen3528_5715_jpg.rf.83c39f7b732ab68bf442d971c69dc532.jpg,1,1,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,50.2
+-annguyen3528_5718_jpg.rf.e21f363078d94fdce3d02c5e93ad0259.jpg,1,1,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,43.4
+-annguyen3528_5734_jpg.rf.847bd0e8c592cd8fa1e01a7b91848454.jpg,2,2,2,51-C1 | 1312,1,RELIABLE,183.5
+-annguyen3528_5738_jpg.rf.7d5ebc76c2d5de6cd33c56565547786a.jpg,1,1,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,76.8
+-annguyen3528_5760_jpg.rf.448c734e0f1c6237d83d74f021495c8b.jpg,1,1,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,49.6
+-annguyen3528_5777_jpg.rf.79750d68037d8e844ab20a042f257efd.jpg,1,1,1,8DFF (Không chắc chắn),0,UNRELIABLE_LENGTH,423.2
+-annguyen3528_5791_jpg.rf.f2918c45e0c976b57d537eec87447d3a.jpg,1,1,1,61-G2 | 9333,1,RELIABLE,393.6
+-annguyen3528_5819_jpg.rf.956a430677e52fd1059e920cf4efd6d4.jpg,1,1,1,51D | 2170,1,RELIABLE,487.9
+-annguyen3528_5821_jpg.rf.d0bd8f686559b0ac0845f83f1606e155.jpg,2,2,2,50-D2 | 6611,1,RELIABLE,302.4
+-annguyen3528_5844_jpg.rf.a1dd7b60156301645426ffabaece78cc.jpg,1,1,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,74.6
+-annguyen3528_5859_jpg.rf.c62b6acb364f86f82d7a287eec91d289.jpg,1,1,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,54.7
+-annguyen3528_5945_jpg.rf.07c9ff192d8e1df3f720e0539afad390.jpg,2,2,2,83A | 145.81,1,RELIABLE,227.5
+-annguyen3528_5969_jpg.rf.64254ea57de6e58646f123cafda0ad0e.jpg,1,1,1,70-F1 | 688.24,1,RELIABLE,222.4
+-annguyen3528_59_jpg.rf.6547162538908fbb7f9041c129e75e95.jpg,1,1,0,51F | 054.89,1,RELIABLE,455.9
+-annguyen3528_6043_jpg.rf.9eef8f9a1581ede9589ef4b7877677a5.jpg,1,1,1,50H | 260.32,1,RELIABLE,218.0
+-annguyen3528_637_jpg.rf.390312efc4b86dea097e1520685dcc23.jpg,1,1,1,51G | 781.43,1,RELIABLE,439.0
+-annguyen3528_642_jpg.rf.0dba8d9ff1b294b24855e724d7acba9f.jpg,1,1,1,51G | 781.43,1,RELIABLE,240.0
+-annguyen3528_660_jpg.rf.377e02a5b1df80558d69deaacb839adf.jpg,1,1,1,51H | 534.07,1,RELIABLE,466.1
+-annguyen3528_7330_jpg.rf.836446e18bdc9f44cd084aeafd270842.jpg,0,0,0,,0,NO_PLATE,78.3
+-annguyen3528_7370_jpg.rf.cab5b2d57bac9abfef3ee2ee8abc2419.jpg,0,0,0,,0,NO_PLATE,54.4
+-annguyen3528_7375_jpg.rf.0e7910287db1bd75cbb10bdd970632b0.jpg,0,0,0,,0,NO_PLATE,52.3
+-annguyen3528_7469_jpg.rf.f2e1738567c384031bb47ccdf5915f63.jpg,0,1,0,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,54.6
+-annguyen3528_7490_jpg.rf.4fc82ff62b6c56bfb7937e7deb1203b2.jpg,1,1,1,47C | 216.39,1,RELIABLE,183.9
+-annguyen3528_7502_jpg.rf.348914d66fa95f00c9afd4a46c2d6e1f.jpg,1,1,1,47C | 216.39,1,RELIABLE,377.9
+-annguyen3528_7542_jpg.rf.9513edec5aa903cd26f0e88bb229607d.jpg,1,1,1,ACJA5 (Không chắc chắn),0,UNRELIABLE_LENGTH,343.1
+-annguyen3528_7546_jpg.rf.7a1cc10313ebd52535f7080d40e5980a.jpg,1,1,1,42M-777.48 (Cần kiểm tra lại),0,UNRELIABLE_MUTATIONS,676.8
+-annguyen3528_7552_jpg.rf.b921aaeabe79b9220f66dc7647969b73.jpg,0,0,0,,0,NO_PLATE,79.7
+-annguyen3528_8043_jpg.rf.e22ee5833ce83df518d00d55d5f11caa.jpg,0,0,0,,0,NO_PLATE,56.1
+-annguyen3528_8045_jpg.rf.f15bd808b2d91d7534cadc0456e065b2.jpg,1,1,1,47L | 002.50,1,RELIABLE,295.8
+-annguyen3528_8075_jpg.rf.2c73ebe345d91f288cfbb8fa19424ea9.jpg,2,1,1,47E-002.50,1,RELIABLE,410.7
+-annguyen3528_8104_jpg.rf.e7ddfd747a8bea6183c69198eb2abf77.jpg,1,1,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,63.9
+-annguyen3528_8127_jpg.rf.08ce3b29c96290005c40c5dc30891380.jpg,0,0,0,,0,NO_PLATE,52.8
+-annguyen3528_8150_jpg.rf.026bd0a07ca8b2bba7b51049331358fe.jpg,2,1,1,Không đủ chất lượng để nhận dạng,0,LOW_QUALITY_CROP,57.0
+-annguyen3528_8173_jpg.rf.8a4c779d3fed558c53c8a4c4ee8194a1.jpg,0,0,0,,0,NO_PLATE,58.4
+xeomvlog47_frm23760_53_jpg.rf.bc242d1f1d2d091afc382204503bc82c.jpg,1,1,1,51H | 402.76,1,RELIABLE,202.5
+xeomvlog47_frm27480_64_jpg.rf.6e6c1770f812a945cdd4a6de9c808ed9.jpg,1,1,1,76-F1 | 3559,1,RELIABLE,250.7
+xeomvlog47_frm29010_69_jpg.rf.0715367d6359db6d18d3e1257bdba117.jpg,1,1,0,EM (Không chắc chắn),0,UNRELIABLE_LENGTH,992.5

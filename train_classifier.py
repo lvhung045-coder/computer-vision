@@ -23,14 +23,21 @@ from src.metrics import confusion_matrix_numpy
 def train_models():
     os.makedirs("models", exist_ok=True)
     
+    np.random.seed(42)
+    torch.manual_seed(42)
+
     print("=" * 60)
-    print("BƯỚC 1: SINH DỮ LIỆU HUẤN LUYỆN KÝ TỰ (28x28)")
+    print("BƯỚC 1: SINH DỮ LIỆU HUẤN LUYỆN KÝ TỰ (28x28 - FONT HẸP & NÉN NGANG)")
     print("=" * 60)
     
     t0 = time.time()
-    X_train, y_train, X_test, y_test = generate_character_dataset(samples_per_class=100)
+    X_train, y_train, X_test, y_test = generate_character_dataset(
+        samples_per_class=240,
+        test_per_class=50,
+        seed=42
+    )
     print(f"-> Tập huấn luyện (Train): {len(X_train)} mẫu ảnh 28x28")
-    print(f"-> Tập kiểm thử (Test):     {len(X_test)} mẫu ảnh 28x28")
+    print(f"-> Tập kiểm thử (Test):     {len(X_test)} mẫu ảnh 28x28 (độc lập)")
     print(f"-> Số lớp ký tự:            {len(CHAR_CLASSES)} (0-9, A-Z)")
     print(f"-> Thời gian sinh dữ liệu:  {time.time() - t0:.2f}s\n")
     
@@ -65,9 +72,9 @@ def train_models():
     
     cnn_model = VietPlateCNN(num_classes=len(CHAR_CLASSES)).to(device)
     criterion = nn.CrossEntropyLoss(label_smoothing=0.05)
-    optimizer = optim.Adam(cnn_model.parameters(), lr=0.001)
-    
-    num_epochs = 15
+    optimizer = optim.Adam(cnn_model.parameters(), lr=0.001, weight_decay=1e-4)
+    num_epochs = 20
+    scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=num_epochs)
     cnn_start = time.time()
     
     for epoch in range(1, num_epochs + 1):
@@ -88,10 +95,11 @@ def train_models():
             preds = outputs.argmax(dim=1)
             correct += (preds == yb).sum().item()
             total += xb.size(0)
+        scheduler.step()
             
         epoch_loss = running_loss / total
         epoch_acc = correct / total * 100.0
-        if epoch % 3 == 0 or epoch == num_epochs:
+        if epoch % 4 == 0 or epoch == num_epochs:
             print(f"  [Epoch {epoch:02d}/{num_epochs:02d}] Train Loss: {epoch_loss:.4f} | Train Acc: {epoch_acc:.2f}%")
             
     # Đánh giá trên tập test tổng hợp
@@ -160,12 +168,13 @@ def train_models():
     print(f"-> Đã lưu trọng số NumPy tại: {np_weights_path}\n")
     
     # -------------------------------------------------------------
-    # 4. TẠO DỮ LIỆU MẪU BIỂN SỐ XE
+    # 4. KIỂM TRA DỮ LIỆU MẪU BIỂN SỐ XE (không ghi đè / tạo thêm file nếu đã có)
     # -------------------------------------------------------------
-    print("=" * 60)
-    print("BƯỚC 4: SINH CÁC ẢNH BIỂN SỐ XE MẪU ĐỂ TEST HỆ THỐNG")
-    print("=" * 60)
-    generate_sample_dataset("data/samples")
+    if not os.path.exists("data/samples/plate_car_30A12345.jpg"):
+        print("=" * 60)
+        print("BƯỚC 4: SINH CÁC ẢNH BIỂN SỐ XE MẪU ĐỂ TEST HỆ THỐNG")
+        print("=" * 60)
+        generate_sample_dataset("data/samples")
     
     print("\n" + "=" * 60)
     print("HOÀN THÀNH QUÁ TRÌNH HUẤN LUYỆN VÀ CHUẨN BỊ MÔ HÌNH!")
